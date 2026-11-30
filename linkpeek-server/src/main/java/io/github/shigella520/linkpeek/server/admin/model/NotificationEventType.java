@@ -3,12 +3,16 @@ package io.github.shigella520.linkpeek.server.admin.model;
 import java.util.Locale;
 
 public enum NotificationEventType {
-    SHARE_SUMMARY_IMAGE_SUCCESS,
-    SHARE_SUMMARY_IMAGE_FAILED,
-    SHARE_SUMMARY_AUDIO_FAILED,
+    SHARE_SUMMARY_PAGE_READY,
+    SHARE_SUMMARY_PAGE_FAILED,
     AI_PROVIDER_REQUEST_FAILED,
     AI_PROVIDER_AUTO_DOWNGRADED,
     DATA_CRAWL_REQUEST_FAILED;
+
+    /** Share summary events carry a run and honour the task's share summary filters. */
+    public boolean shareSummaryEvent() {
+        return this == SHARE_SUMMARY_PAGE_READY || this == SHARE_SUMMARY_PAGE_FAILED;
+    }
 
     public static NotificationEventType fromValue(String value) {
         if (value == null) {

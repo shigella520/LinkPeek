@@ -19,12 +19,12 @@ class NotificationTemplateServiceTest {
     @Test
     void rendersStringAndNumericPlaceholdersToValidJson() throws Exception {
         String rendered = service.render(
-                NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS,
+                NotificationEventType.SHARE_SUMMARY_PAGE_READY,
                 """
-                        {"title":"{{image.ogTitle}}","count":{{run.linkCount}},"missing":"{{run.aiProviderNames}}"}
+                        {"title":"{{page.title}}","count":{{run.linkCount}},"missing":"{{run.aiProviderNames}}"}
                         """,
                 Map.of(
-                        "image.ogTitle", "Title \"quoted\"",
+                        "page.title", "Title \"quoted\"",
                         "run.linkCount", 7
                 )
         );
@@ -38,11 +38,11 @@ class NotificationTemplateServiceTest {
     @Test
     void rendersPlainTextNotificationTemplates() {
         String rendered = service.render(
-                NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS,
-                "{{run.taskName}} 已生成分享图：{{image.ogShareUrl}}，共 {{run.linkCount}} 条链接",
+                NotificationEventType.SHARE_SUMMARY_PAGE_READY,
+                "{{run.taskName}} 已生成分享图：{{page.url}}，共 {{run.linkCount}} 条链接",
                 Map.of(
                         "run.taskName", "每日速报",
-                        "image.ogShareUrl", "https://example.com/report",
+                        "page.url", "https://example.com/report",
                         "run.linkCount", 12
                 )
         );
@@ -55,7 +55,7 @@ class NotificationTemplateServiceTest {
         NotificationTemplateService.TemplateValidationException exception = assertThrows(
                 NotificationTemplateService.TemplateValidationException.class,
                 () -> service.validateTemplate(
-                        NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS,
+                        NotificationEventType.SHARE_SUMMARY_PAGE_READY,
                         "{\"bad\":\"{{run.notExists}}\"}"
                 )
         );
@@ -66,8 +66,8 @@ class NotificationTemplateServiceTest {
     @Test
     void allowsTemplatesThatAreNotJson() {
         service.validateTemplate(
-                NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS,
-                "标题：{{image.ogTitle}}\n链接：{{image.ogShareUrl}}"
+                NotificationEventType.SHARE_SUMMARY_PAGE_READY,
+                "标题：{{page.title}}\n链接：{{page.url}}"
         );
     }
 
@@ -104,9 +104,18 @@ class NotificationTemplateServiceTest {
         assertTrue(eventTypes.contains("AI_PROVIDER_REQUEST_FAILED"));
         assertTrue(eventTypes.contains("AI_PROVIDER_AUTO_DOWNGRADED"));
         assertTrue(eventTypes.contains("DATA_CRAWL_REQUEST_FAILED"));
-        assertTrue(eventTypes.contains("SHARE_SUMMARY_IMAGE_FAILED"));
-        assertTrue(eventTypes.contains("SHARE_SUMMARY_AUDIO_FAILED"));
-        assertTrue(service.schema(NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS).placeholderNames().contains("event.key"));
+        assertTrue(eventTypes.contains("SHARE_SUMMARY_PAGE_READY"));
+        assertTrue(eventTypes.contains("SHARE_SUMMARY_PAGE_FAILED"));
+        assertTrue(service.schema(NotificationEventType.SHARE_SUMMARY_PAGE_READY).placeholderNames().contains("event.key"));
+        for (NotificationEventType eventType : new NotificationEventType[]{
+                NotificationEventType.SHARE_SUMMARY_PAGE_READY, NotificationEventType.SHARE_SUMMARY_PAGE_FAILED}) {
+            Set<String> names = service.schema(eventType).placeholderNames();
+            for (String name : new String[]{"run.id", "run.taskName", "run.windowStartLabel", "page.url", "page.title",
+                    "page.coverUrl", "page.coverStatus", "page.narrationUrl", "page.narrationStatus", "error.type", "error.message"}) {
+                assertTrue(names.contains(name), eventType + " " + name);
+            }
+            assertTrue(names.stream().noneMatch(name -> name.startsWith("image.") || name.startsWith("audio.")));
+        }
     }
 
     @Test
@@ -145,59 +154,36 @@ class NotificationTemplateServiceTest {
     }
 
     @Test
-    void rendersImageFailedPlaceholders() throws Exception {
+    void rendersPageFailedPlaceholders() throws Exception {
         String rendered = service.render(
-                NotificationEventType.SHARE_SUMMARY_IMAGE_FAILED,
+                NotificationEventType.SHARE_SUMMARY_PAGE_FAILED,
                 """
-                        {"run":"{{run.taskName}}","image":{{image.id}},"error":"{{error.type}} - {{error.message}}"}
+                        {"run":"{{run.taskName}}","cover":"{{page.coverStatus}}","error":"{{error.type}} - {{error.message}}"}
                         """,
                 Map.of(
                         "run.taskName", "每周分享总结",
-                        "image.id", 99,
-                        "error.type", "RejectedExecutionException",
-                        "error.message", "IMAGE_QUEUE_FULL"
+                        "page.coverStatus", "FAILED",
+                        "error.type", "CoverFailed",
+                        "error.message", "封面生成失败"
                 )
         );
 
         JsonNode json = objectMapper.readTree(rendered);
         assertEquals("每周分享总结", json.path("run").asText());
-        assertEquals(99, json.path("image").asInt());
-        assertEquals("RejectedExecutionException - IMAGE_QUEUE_FULL", json.path("error").asText());
+        assertEquals("FAILED", json.path("cover").asText());
+        assertEquals("CoverFailed - 封面生成失败", json.path("error").asText());
     }
 
     @Test
-    void rendersAudioFailedPlaceholders() throws Exception {
-        String rendered = service.render(
-                NotificationEventType.SHARE_SUMMARY_AUDIO_FAILED,
-                """
-                        {"run":"{{run.taskName}}","audio":{{audio.id}},"voice":"{{audio.voice}}","error":"{{error.type}} - {{error.message}}"}
-                        """,
-                Map.of(
-                        "run.taskName", "每周分享总结",
-                        "audio.id", 88,
-                        "audio.voice", "zh-CN-YunhaoNeural",
-                        "error.type", "RejectedExecutionException",
-                        "error.message", "AUDIO_QUEUE_FULL"
-                )
-        );
-
-        JsonNode json = objectMapper.readTree(rendered);
-        assertEquals("每周分享总结", json.path("run").asText());
-        assertEquals(88, json.path("audio").asInt());
-        assertEquals("zh-CN-YunhaoNeural", json.path("voice").asText());
-        assertEquals("RejectedExecutionException - AUDIO_QUEUE_FULL", json.path("error").asText());
-    }
-
-    @Test
-    void rejectsImagePlaceholdersForAudioFailedEvent() {
+    void rejectsRemovedImagePlaceholdersForPageEvents() {
         NotificationTemplateService.TemplateValidationException exception = assertThrows(
                 NotificationTemplateService.TemplateValidationException.class,
                 () -> service.validateTemplate(
-                        NotificationEventType.SHARE_SUMMARY_AUDIO_FAILED,
-                        "{\"bad\":\"{{image.id}}\"}"
+                        NotificationEventType.SHARE_SUMMARY_PAGE_READY,
+                        "{\"bad\":\"{{image.ogShareUrl}}\"}"
                 )
         );
 
-        assertEquals("image.id", exception.placeholders().get(0));
+        assertEquals("image.ogShareUrl", exception.placeholders().get(0));
     }
 }

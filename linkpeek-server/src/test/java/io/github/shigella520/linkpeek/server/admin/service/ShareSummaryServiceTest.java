@@ -209,8 +209,6 @@ class ShareSummaryServiceTest {
         ShareSummaryService.DeleteRunResponse response = service.deleteRun(12L);
 
         assertEquals(1, response.deleted());
-        assertEquals(0, response.deletedImages());
-        assertEquals(0, response.deletedAudios());
         assertNull(mapper.run);
     }
 
@@ -378,9 +376,8 @@ class ShareSummaryServiceTest {
                 linkMapper,
                 providerMapper,
                 textClient,
-                null,
-                null,
                 downgradeService,
+                null,
                 Clock.fixed(Instant.parse(instant), ZONE)
         );
     }
@@ -486,6 +483,31 @@ class ShareSummaryServiceTest {
         @Override
         public int markStaleRunningRunsFailed(long threshold, long finishedAt) {
             return 0;
+        }
+
+        @Override
+        public int updatePublishState(ShareSummaryRunRecord run) {
+            return 0;
+        }
+
+        @Override
+        public int settlePublishState(ShareSummaryRunRecord run, long requestedAt) {
+            return 0;
+        }
+
+        @Override
+        public int updateRegenerationState(long id, String status, String error, String requestKey) {
+            return 0;
+        }
+
+        @Override
+        public int failInterruptedRegenerations(String error) {
+            return 0;
+        }
+
+        @Override
+        public List<ShareSummaryRunRecord> selectRunsByPageStatus(String pageStatus) {
+            return List.of();
         }
 
         @Override

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/** Renders AI share summary Markdown (untrusted) to escaped HTML for the admin report preview. */
 public final class ShareSummaryMarkdownRenderer {
     private static final Pattern BOLD = Pattern.compile("\\*\\*([^*]+)\\*\\*");
     private static final Pattern INLINE_CODE = Pattern.compile("`([^`]+)`");
@@ -88,71 +89,6 @@ public final class ShareSummaryMarkdownRenderer {
         return String.join("\n", blocks);
     }
 
-    public static String toPlainText(String markdown) {
-        if (!StringUtils.hasText(markdown)) {
-            return "";
-        }
-        List<String> blocks = new ArrayList<>();
-        List<String> paragraph = new ArrayList<>();
-        List<String> listItems = new ArrayList<>();
-        StringBuilder code = null;
-        for (String rawLine : lines(markdown)) {
-            String line = rawLine.stripTrailing();
-            if (code != null) {
-                if (line.strip().startsWith("```")) {
-                    addTextBlock(blocks, code.toString().stripTrailing());
-                    code = null;
-                } else {
-                    code.append(line).append('\n');
-                }
-                continue;
-            }
-            String trimmed = line.strip();
-            if (trimmed.startsWith("```")) {
-                flushTextParagraph(blocks, paragraph);
-                flushTextList(blocks, listItems);
-                code = new StringBuilder();
-                continue;
-            }
-            if (trimmed.isEmpty()) {
-                flushTextParagraph(blocks, paragraph);
-                flushTextList(blocks, listItems);
-                continue;
-            }
-            if (THEMATIC_BREAK.matcher(trimmed).matches()) {
-                flushTextParagraph(blocks, paragraph);
-                flushTextList(blocks, listItems);
-                continue;
-            }
-            Matcher heading = HEADING.matcher(trimmed);
-            if (heading.matches()) {
-                flushTextParagraph(blocks, paragraph);
-                flushTextList(blocks, listItems);
-                addTextBlock(blocks, inlineText(heading.group(2).strip()));
-                continue;
-            }
-            if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-                flushTextParagraph(blocks, paragraph);
-                listItems.add(inlineText(trimmed.substring(2).strip()));
-                continue;
-            }
-            Matcher orderedItem = ORDERED_LIST_ITEM.matcher(trimmed);
-            if (orderedItem.matches()) {
-                flushTextParagraph(blocks, paragraph);
-                listItems.add(inlineText(orderedItem.group(1).strip()));
-                continue;
-            }
-            flushTextList(blocks, listItems);
-            paragraph.add(trimmed);
-        }
-        if (code != null) {
-            addTextBlock(blocks, code.toString().stripTrailing());
-        }
-        flushTextParagraph(blocks, paragraph);
-        flushTextList(blocks, listItems);
-        return normalizePlainText(String.join("\n", blocks));
-    }
-
     private static String[] lines(String markdown) {
         return markdown.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
     }
@@ -173,32 +109,6 @@ public final class ShareSummaryMarkdownRenderer {
         listItems.clear();
     }
 
-    private static void flushTextParagraph(List<String> blocks, List<String> paragraph) {
-        if (paragraph.isEmpty()) {
-            return;
-        }
-        addTextBlock(blocks, inlineText(String.join(" ", paragraph)));
-        paragraph.clear();
-    }
-
-    private static void flushTextList(List<String> blocks, List<String> listItems) {
-        if (listItems.isEmpty()) {
-            return;
-        }
-        listItems.stream()
-                .map(ShareSummaryMarkdownRenderer::normalizePlainText)
-                .filter(StringUtils::hasText)
-                .forEach(blocks::add);
-        listItems.clear();
-    }
-
-    private static void addTextBlock(List<String> blocks, String value) {
-        String normalized = normalizePlainText(value);
-        if (StringUtils.hasText(normalized)) {
-            blocks.add(normalized);
-        }
-    }
-
     private static String inlineHtml(String value) {
         String escaped = escapeHtml(value);
         escaped = renderMarkdownLinks(escaped);
@@ -207,28 +117,11 @@ public final class ShareSummaryMarkdownRenderer {
         return INLINE_CODE.matcher(escaped).replaceAll("<code>$1</code>");
     }
 
-    private static String inlineText(String value) {
-        String rendered = renderMarkdownLinksAsText(value);
-        rendered = BOLD.matcher(rendered).replaceAll("$1");
-        rendered = INLINE_CODE.matcher(rendered).replaceAll("$1");
-        return normalizePlainText(rendered);
-    }
-
     private static String renderMarkdownLinks(String value) {
         Matcher matcher = MARKDOWN_LINK.matcher(value);
         StringBuilder rendered = new StringBuilder();
         while (matcher.find()) {
             matcher.appendReplacement(rendered, Matcher.quoteReplacement(linkHtml(matcher.group(2), matcher.group(1))));
-        }
-        matcher.appendTail(rendered);
-        return rendered.toString();
-    }
-
-    private static String renderMarkdownLinksAsText(String value) {
-        Matcher matcher = MARKDOWN_LINK.matcher(value);
-        StringBuilder rendered = new StringBuilder();
-        while (matcher.find()) {
-            matcher.appendReplacement(rendered, Matcher.quoteReplacement(matcher.group(1)));
         }
         matcher.appendTail(rendered);
         return rendered.toString();
@@ -283,16 +176,6 @@ public final class ShareSummaryMarkdownRenderer {
                 escapedUrl,
                 escapedLabel
         );
-    }
-
-    private static String normalizePlainText(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.replace('\u00a0', ' ')
-                .replaceAll("[\\t ]+", " ")
-                .replaceAll(" *\\n+ *", "\n")
-                .strip();
     }
 
     private static String escapeHtml(String value) {

@@ -16,6 +16,7 @@ import io.github.shigella520.linkpeek.server.ai.AiTextPrompt;
 import io.github.shigella520.linkpeek.server.ai.OpenAiCompatibleTextClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -57,10 +58,10 @@ public class ShareSummaryService {
     private final ShareSummaryLinkMapper shareSummaryLinkMapper;
     private final AiProviderMapper aiProviderMapper;
     private final OpenAiCompatibleTextClient textClient;
-    private final ShareSummaryImageService shareSummaryImageService;
-    private final ShareSummaryAudioService shareSummaryAudioService;
     private final AiProviderDowngradeService aiProviderDowngradeService;
+    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
+    private final ShareSummaryReportTitles titles;
     private final AtomicBoolean scheduledRunning = new AtomicBoolean(false);
 
     public ShareSummaryService(
@@ -68,25 +69,19 @@ public class ShareSummaryService {
             ShareSummaryLinkMapper shareSummaryLinkMapper,
             AiProviderMapper aiProviderMapper,
             OpenAiCompatibleTextClient textClient,
-            ShareSummaryImageService shareSummaryImageService,
-            ShareSummaryAudioService shareSummaryAudioService,
             AiProviderDowngradeService aiProviderDowngradeService,
+            ApplicationEventPublisher eventPublisher,
             Clock clock
     ) {
         this.shareSummaryMapper = shareSummaryMapper;
         this.shareSummaryLinkMapper = shareSummaryLinkMapper;
         this.aiProviderMapper = aiProviderMapper;
         this.textClient = textClient;
-        this.shareSummaryImageService = shareSummaryImageService;
-        this.shareSummaryAudioService = shareSummaryAudioService;
         this.aiProviderDowngradeService = aiProviderDowngradeService;
+        this.eventPublisher = eventPublisher;
         this.clock = clock;
+        this.titles = new ShareSummaryReportTitles(clock);
     }
-
-    private ShareSummaryVersionStore versions;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    public void setVersionStore(ShareSummaryVersionStore versions) { this.versions = versions; }
 
     public List<ShareSummaryTaskRecord> tasks() {
         return shareSummaryMapper.selectTasks();
@@ -140,7 +135,7 @@ public class ShareSummaryService {
                         normalizedSize,
                         offset
                 ).stream()
-                .map(this::withShareAssetSummaries)
+                .map(this::withShareTitle)
                 .toList();
         return new RunPage(items, normalizedPage, normalizedSize, total, totalPages);
     }
@@ -150,27 +145,11 @@ public class ShareSummaryService {
         if (run == null) {
             throw new IllegalArgumentException("Share summary run was not found.");
         }
-        return withShareAssetSummaries(run);
+        return withShareTitle(run);
     }
 
-    public DeleteRunResponse deleteRun(long runId) {
-        if (versions == null) return deleteSingleRun(runId);
-        return versions.locked(runId, () -> {
-            versions.requireIdle(runId);
-            int deletedImages = 0;
-            int deletedAudios = 0;
-            for (ShareSummaryVersionStore.Revision version : versions.revisions(runId)) {
-                DeleteRunResponse deleted = deleteSingleRun(version.runId());
-                deletedImages += deleted.deletedImages();
-                deletedAudios += deleted.deletedAudios();
-            }
-            DeleteRunResponse deleted = deleteSingleRun(runId);
-            versions.deleteMetadata(runId);
-            return new DeleteRunResponse(deleted.deleted(), deletedImages + deleted.deletedImages(), deletedAudios + deleted.deletedAudios());
-        });
-    }
-
-    private DeleteRunResponse deleteSingleRun(long runId) {
+    /** Throws when the run does not exist or its text is still being generated. */
+    public ShareSummaryRunRecord requireDeletableRun(long runId) {
         ShareSummaryRunRecord run = shareSummaryMapper.selectRun(runId);
         if (run == null) {
             throw new IllegalArgumentException("Share summary run was not found.");
@@ -178,10 +157,13 @@ public class ShareSummaryService {
         if (ShareSummaryRunStatus.RUNNING.name().equals(run.getStatus())) {
             throw new IllegalStateException("Share summary run is in progress.");
         }
-        int deletedAudios = shareSummaryAudioService == null ? 0 : shareSummaryAudioService.deleteAudiosForRun(runId);
-        int deletedImages = shareSummaryImageService == null ? 0 : shareSummaryImageService.deleteImagesForRun(runId);
-        int deletedRuns = shareSummaryMapper.deleteRun(runId);
-        return new DeleteRunResponse(deletedRuns, deletedImages, deletedAudios);
+        return run;
+    }
+
+    /** Deletes the run locally; its ParrotBox page is handled by {@link ShareSummaryPublishService#deleteRun}. */
+    public DeleteRunResponse deleteRun(long runId) {
+        requireDeletableRun(runId);
+        return new DeleteRunResponse(shareSummaryMapper.deleteRun(runId), false);
     }
 
     @Scheduled(fixedDelay = 60_000L, initialDelay = 30_000L)
@@ -199,12 +181,6 @@ public class ShareSummaryService {
     void runScheduledScan() {
         long now = now();
         shareSummaryMapper.markStaleRunningRunsFailed(now - RUNNING_TIMEOUT_MILLIS, now);
-        if (shareSummaryImageService != null) {
-            shareSummaryImageService.markStaleActiveImagesFailed();
-        }
-        if (shareSummaryAudioService != null) {
-            shareSummaryAudioService.markStaleActiveAudiosFailed();
-        }
         for (ShareSummaryTaskRecord task : shareSummaryMapper.selectEnabledTasks()) {
             try {
                 runDueWindows(task);
@@ -431,13 +407,17 @@ public class ShareSummaryService {
             shareSummaryMapper.updateRun(run);
         }
         ShareSummaryRunRecord savedRun = shareSummaryMapper.selectRun(run.getId());
-        if (shareSummaryImageService != null && ShareSummaryRunStatus.SUCCESS.name().equals(savedRun.getStatus())) {
-            shareSummaryImageService.triggerAutoGeneration(savedRun);
+        if (eventPublisher != null && ShareSummaryRunStatus.SUCCESS.name().equals(savedRun.getStatus())) {
+            // Listeners (auto publishing) run synchronously and only queue their work; the report is
+            // already saved, so a listener failure must not fail the run.
+            try {
+                eventPublisher.publishEvent(new ShareSummaryTextSucceededEvent(savedRun.getId()));
+            } catch (RuntimeException exception) {
+                log.warn("share_summary_auto_publish_failed runId={} message={}", savedRun.getId(), exception.getMessage(), exception);
+            }
+            savedRun = shareSummaryMapper.selectRun(run.getId());
         }
-        if (shareSummaryAudioService != null && ShareSummaryRunStatus.SUCCESS.name().equals(savedRun.getStatus())) {
-            shareSummaryAudioService.triggerAutoGeneration(savedRun);
-        }
-        return withShareAssetSummaries(savedRun);
+        return withShareTitle(savedRun);
     }
 
     private ShareSummaryRunRecord createRunningRun(
@@ -458,37 +438,31 @@ public class ShareSummaryService {
         return run;
     }
 
-    public PreparedInput prepareRegeneration(ShareSummaryRunRecord original) {
-        ShareSummaryTaskRecord task = existingTask(original.getTaskId());
-        task.setPeriodType(original.getPeriodType());
-        List<AiProviderRecord> providers = aiProviderMapper.selectEnabledProviders().stream().map(provider -> {
-            AiProviderRecord snapshot = new AiProviderRecord();
-            org.springframework.beans.BeanUtils.copyProperties(provider, snapshot);
-            return snapshot;
-        }).toList();
-        if (providers.isEmpty()) throw new IllegalArgumentException("请先配置可用的文字 AI Provider。");
-        // No credentials are written to the persisted input snapshot.
-        providers.forEach(provider -> provider.setApiKey(null));
-        Window window = new Window(original.getWindowStart(), original.getWindowEnd());
-        List<ShareSummaryLinkRow> links = shareSummaryLinkMapper.selectSummaryLinks(window.startMillis(), window.endMillis());
-        return new PreparedInput(task, links.stream().limit(task.getMaxLinks()).toList(), links.size(),
-                shareSummaryLinkMapper.countCreatedEvents(window.startMillis(), window.endMillis()), providers);
-    }
-
-    public ShareSummaryRunRecord newRevisionRun(ShareSummaryRunRecord original, PreparedInput input) {
-        ShareSummaryRunRecord run = createRunningRun(input.task(), new Window(original.getWindowStart(), original.getWindowEnd()), ShareSummaryTriggerType.RETRY);
-        return run;
-    }
-
-    public void computeRevision(ShareSummaryRunRecord run, PreparedInput input) {
-        List<AiProviderRecord> current = aiProviderMapper.selectEnabledProviders();
-        for (AiProviderRecord provider : input.providers()) {
-            AiProviderRecord credential = current.stream().filter(p -> p.getId().equals(provider.getId())).findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException("本次快照中的文字 AI Provider 已禁用或删除。"));
-            provider.setApiKey(credential.getApiKey());
+    /**
+     * Rewrites the report of an existing run with AI for the same window, using the task's current
+     * prompt and limits. The run is only updated when the new text succeeds; an empty window or an AI
+     * failure throws and leaves the old report in place.
+     */
+    public ShareSummaryRunRecord rewriteReport(long runId) {
+        ShareSummaryRunRecord existing = shareSummaryMapper.selectRun(runId);
+        if (existing == null) {
+            throw new IllegalArgumentException("Share summary run was not found.");
         }
-        computeRun(run, input.task(), new Window(run.getWindowStart(), run.getWindowEnd()), input.links(),
-                input.uniqueCount(), input.linkCount(), input.providers());
+        ShareSummaryTaskRecord task = existingTask(existing.getTaskId());
+        ShareSummaryRunRecord draft = new ShareSummaryRunRecord();
+        org.springframework.beans.BeanUtils.copyProperties(existing, draft);
+        draft.setPromptSnapshot(task.getPrompt());
+        Window window = new Window(existing.getWindowStart(), existing.getWindowEnd());
+        List<ShareSummaryLinkRow> links = shareSummaryLinkMapper.selectSummaryLinks(window.startMillis(), window.endMillis());
+        computeRun(draft, task, window, links.stream().limit(task.getMaxLinks()).toList(), links.size(),
+                shareSummaryLinkMapper.countCreatedEvents(window.startMillis(), window.endMillis()), aiProviderMapper.selectEnabledProviders());
+        if (!ShareSummaryRunStatus.SUCCESS.name().equals(draft.getStatus())) {
+            throw new IllegalStateException(StringUtils.hasText(draft.getErrorMessage())
+                    ? draft.getErrorMessage()
+                    : "No report was generated for the summary window.");
+        }
+        shareSummaryMapper.updateRun(draft);
+        return withShareTitle(shareSummaryMapper.selectRun(runId));
     }
 
     private void executeRun(ShareSummaryRunRecord run, ShareSummaryTaskRecord task, Window window) {
@@ -521,9 +495,6 @@ public class ShareSummaryService {
         run.setErrorMessage(null);
         run.setFinishedAt(now());
     }
-
-    public record PreparedInput(ShareSummaryTaskRecord task, List<ShareSummaryLinkRow> links,
-            int uniqueCount, int linkCount, List<AiProviderRecord> providers) {}
 
     private AiSummaryResult requestAiSummary(
             ShareSummaryTaskRecord task,
@@ -787,43 +758,23 @@ public class ShareSummaryService {
         return (System.nanoTime() - startedAt) / 1_000_000;
     }
 
-    private ShareSummaryRunRecord withShareAssetSummaries(ShareSummaryRunRecord run) {
-        if (run == null || run.getId() == null) {
-            return run;
+    /** Default share title of the run, as used for its ParrotBox page. */
+    public String shareTitle(ShareSummaryRunRecord run) {
+        try {
+            return titles.title(run);
+        } catch (RuntimeException exception) {
+            return StringUtils.hasText(run.getTaskName()) ? run.getTaskName() : "LinkPeek 分享总结";
         }
-        long identity = run.getId();
-        String originalTrigger = run.getTriggerType();
-        long displayId = versions == null ? identity : versions.displayRunId(identity);
-        if (displayId != identity) run = shareSummaryMapper.selectRun(displayId);
-        run.setPublishedRunId(displayId);
-        if (shareSummaryImageService != null) {
-            ShareSummaryImageService.ImageSummary summary = shareSummaryImageService.imageSummary(run.getId());
-            run.setImageStatus(summary.imageStatus());
-            run.setLatestImageUrl(summary.latestImageUrl());
-            run.setOgImageUrl(summary.ogImageUrl());
-            run.setOgPageUrl(summary.ogPageUrl());
-            run.setOgShareUrl(summary.ogPageUrl());
-            run.setOgTitle(summary.ogTitle());
-            run.setOgDescription(summary.ogDescription());
-            run.setImageErrorMessage(summary.imageErrorMessage());
-        }
-        if (shareSummaryAudioService != null) {
-            ShareSummaryAudioService.AudioSummary summary = shareSummaryAudioService.audioSummary(run.getId());
-            run.setAudioStatus(summary.audioStatus());
-            run.setAudioUrl(summary.audioUrl());
-            run.setAudioPlayCount(summary.playCount());
-            run.setAudioErrorMessage(summary.audioErrorMessage());
-        }
-        if (versions != null && versions.revision(identity) == null) {
-            run.setId(identity);
-            run.setTriggerType(originalTrigger);
-            ShareSummaryVersionStore.Revision latest = versions.latest(identity);
-            if (latest != null) {
-                run.setRegenerationStatus(latest.status());
-                run.setRegenerationRunId(latest.runId());
-            }
-            String url = versions.shareUrl(identity);
-            if (StringUtils.hasText(url)) { run.setOgPageUrl(url); run.setOgShareUrl(url); }
+    }
+
+    /** Time window and link count of the run, in the clock's zone, e.g. "2026-05-25 00:00 至 2026-06-01 00:00 · 30 条链接". */
+    public String shareSubtitle(ShareSummaryRunRecord run) {
+        return "%s 至 %s · %d 条链接".formatted(summaryTime(run.getWindowStart()), summaryTime(run.getWindowEnd()), run.getInputLinkCount());
+    }
+
+    private ShareSummaryRunRecord withShareTitle(ShareSummaryRunRecord run) {
+        if (run != null) {
+            run.setShareTitle(shareTitle(run));
         }
         return run;
     }
@@ -853,7 +804,8 @@ public class ShareSummaryService {
     public record DeleteResponse(int deleted) {
     }
 
-    public record DeleteRunResponse(int deleted, int deletedImages, int deletedAudios) {
+    /** {@code pageDeleted}: the run's ParrotBox page was deleted as well. */
+    public record DeleteRunResponse(int deleted, boolean pageDeleted) {
     }
 
     public record Window(long startMillis, long endMillis) {

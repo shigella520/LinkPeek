@@ -5,12 +5,12 @@ import {state} from '../../main/resources/static/admin/js/core/state.js';
 import {formatDuration} from '../../main/resources/static/admin/js/core/format.js';
 import {isVisibleModalControl} from '../../main/resources/static/admin/js/core/ui.js';
 import {renderLogs} from '../../main/resources/static/admin/js/features/logs.js';
-import {renderNotificationStatus} from '../../main/resources/static/admin/js/features/notifications/deliveries.js';
+import {notificationEventTargetLabel, notificationEventTypeFallbackLabel, renderNotificationStatus} from '../../main/resources/static/admin/js/features/notifications/deliveries.js';
 import {restoreReportPlayback} from '../../main/resources/static/admin/js/features/share-summary/run-detail.js';
 import {loadShareSummaryRuns, renderShareSummaryRunActions} from '../../main/resources/static/admin/js/features/share-summary/runs.js';
 
 test('report actions prioritize viewing and keep destructive operations inside More', () => {
-    const html = renderShareSummaryRunActions({id:1,status:'SUCCESS',regenerationStatus:'ASSETS'});
+    const html = renderShareSummaryRunActions({id:1,status:'SUCCESS',pageStatus:'PUBLISHING'});
     assert.ok(html.indexOf('>查看</button>') < html.indexOf('<summary>分享</summary>'));
     const more = html.split('<summary>更多</summary>')[1];
     assert.match(more, /data-regenerate-share-summary="1"[^>]*disabled/);
@@ -23,6 +23,14 @@ test('delivery labels distinguish event failure from successful delivery and fla
     assert.match(renderNotificationStatus('EXPIRED_PENDING'), /过期待处理/);
     assert.equal(formatDuration(39361),'39.4 秒');
     assert.equal(formatDuration(280745),'4 分 40 秒');
+});
+
+test('deliveries of removed image/audio events keep readable labels', () => {
+    assert.equal(notificationEventTypeFallbackLabel('SHARE_SUMMARY_IMAGE_SUCCESS'),'分享总结图片生成成功');
+    assert.equal(notificationEventTypeFallbackLabel('SHARE_SUMMARY_AUDIO_FAILED'),'分享总结音频生成失败');
+    assert.equal(notificationEventTargetLabel('SHARE_SUMMARY_IMAGE_FAILED','SHARE_SUMMARY_IMAGE_FAILED:9'),'分享图记录 #9');
+    assert.equal(notificationEventTypeFallbackLabel('SHARE_SUMMARY_PAGE_READY'),'分享页已生成');
+    assert.equal(notificationEventTargetLabel('SHARE_SUMMARY_PAGE_FAILED','SHARE_SUMMARY_PAGE_FAILED:12:1770000000000'),'分享总结记录 #12');
 });
 
 test('a stale report-list response cannot overwrite a newer filter result', async () => {
@@ -76,19 +84,21 @@ test('modal focus excludes closed-details descendants even when they have layout
     assert.equal(isVisibleModalControl(hiddenLink,modal),false);
 });
 
-test('stage timings show token usage and span from start to the last finished stage', async () => {
+test('stage timings show text tokens, share page request to settle, and their sum', async () => {
     const {shareSummaryStageTimings} = await import('../../main/resources/static/admin/js/features/share-summary/run-detail.js');
     const {formatTokenUsage} = await import('../../main/resources/static/admin/js/core/format.js');
-    const run = {status: 'SUCCESS', startedAt: 1_000, finishedAt: 8_000, aiDurationMs: 6_700, aiProviderNames: 'Fast', aiInputTokens: 1234, aiOutputTokens: 56};
-    const images = [{id: 1, status: 'FAILED', durationMs: 2_000, finishedAt: 10_000, model: 'old'}, {id: 2, status: 'SUCCESS', durationMs: 9_000, finishedAt: 20_000, model: 'gpt-image'}];
-    const audios = [{id: 7, status: 'SUCCESS', durationMs: 4_000, finishedAt: 15_000, voice: '苏打'}];
-    const {rows, totalMs} = shareSummaryStageTimings(run, images, audios);
-    assert.deepEqual(rows.map(row => row.stage), ['文字', '分享图', '语音']);
+    const run = {status: 'SUCCESS', aiDurationMs: 6_700, aiProviderNames: 'Fast', aiInputTokens: 1234, aiOutputTokens: 56,
+        pageStatus: 'PARTIAL', coverStatus: 'READY', narrationStatus: 'FAILED', publishRequestedAt: 10_000, publishSettledAt: 55_000};
+    const {rows, totalMs} = shareSummaryStageTimings(run);
+    assert.deepEqual(rows.map(row => row.stage), ['文字', '分享页']);
     assert.match(rows[0].detail, /Fast · 输入 1,234 · 输出 56/);
-    assert.match(rows[1].detail, /gpt-image · 共 2 次生成/);
-    assert.equal(rows[1].durationMs, 9_000);
-    assert.equal(totalMs, 19_000);
-    assert.equal(shareSummaryStageTimings({status: 'RUNNING', startedAt: 1_000}).totalMs, 0);
+    assert.equal(rows[1].durationMs, 45_000);
+    assert.equal(rows[1].detail, '封面 已完成 · 朗读 失败');
+    assert.equal(totalMs, 51_700);
+    const publishing = shareSummaryStageTimings({status: 'SUCCESS', aiDurationMs: 1_000, pageStatus: 'PUBLISHING', publishRequestedAt: 5_000});
+    assert.equal(publishing.rows[1].durationMs, 0);
+    assert.equal(publishing.totalMs, 1_000);
+    assert.deepEqual(shareSummaryStageTimings({status: 'RUNNING', pageStatus: 'NOT_PUBLISHED'}).rows.map(row => row.stage), ['文字']);
     assert.equal(formatTokenUsage(null, undefined), '未返回用量');
     assert.equal(formatTokenUsage(10, null), '输入 10 · 输出 ?');
 });

@@ -190,11 +190,16 @@ function renderNotificationPlaceholders() {
     });
 }
 
+// Share summary events carry a run and can be filtered by task, period and trigger type.
+export function isShareSummaryEvent(eventType) {
+    return eventType === "SHARE_SUMMARY_PAGE_READY" || eventType === "SHARE_SUMMARY_PAGE_FAILED";
+}
+
 export function updateNotificationTaskEventTypeState(resetTemplate) {
-    const eventType = document.getElementById("notification-task-event-type").value || "SHARE_SUMMARY_IMAGE_SUCCESS";
+    const eventType = document.getElementById("notification-task-event-type").value || "SHARE_SUMMARY_PAGE_READY";
     const filterPanel = document.getElementById("notification-task-filter-panel");
     if (filterPanel) {
-        filterPanel.hidden = eventType !== "SHARE_SUMMARY_IMAGE_SUCCESS";
+        filterPanel.hidden = !isShareSummaryEvent(eventType);
     }
     if (resetTemplate) {
         document.getElementById("notification-task-template").value = defaultNotificationTemplate(eventType);
@@ -212,7 +217,7 @@ export function placeholderGroupLabel(group) {
     return {
         event: "事件信息",
         run: "分享总结",
-        image: "分享图",
+        page: "分享页",
         provider: "AI Provider",
         request: "请求信息",
         error: "错误信息",
@@ -290,7 +295,7 @@ function notificationTaskPayload(requireChannels = true) {
 }
 
 function notificationTaskFiltersPayload(eventType) {
-    if (eventType !== "SHARE_SUMMARY_IMAGE_SUCCESS") {
+    if (!isShareSummaryEvent(eventType)) {
         return {
             shareSummaryTaskIds: [],
             periodTypes: [],
@@ -324,7 +329,7 @@ function openNotificationTaskModalForEdit(task) {
     document.getElementById("notification-task-modal-title").textContent = `编辑通知任务：${task.name || task.id}`;
     document.getElementById("notification-task-id").value = task.id || "";
     document.getElementById("notification-task-name").value = task.name || "";
-    document.getElementById("notification-task-event-type").value = task.eventType || "SHARE_SUMMARY_IMAGE_SUCCESS";
+    document.getElementById("notification-task-event-type").value = task.eventType || "SHARE_SUMMARY_PAGE_READY";
     document.getElementById("notification-task-enabled").checked = Boolean(task.enabled);
     document.getElementById("notification-task-template").value = task.templateJson || defaultNotificationTemplate(task.eventType);
     setCheckedValues("[data-notification-filter-share-task]", task.filters?.shareSummaryTaskIds || []);
@@ -367,8 +372,8 @@ function resetNotificationTaskForm() {
     updateNotificationFilterSummaries();
 }
 
-function notificationFilterPreview(eventType, filters) {
-    if (eventType !== "SHARE_SUMMARY_IMAGE_SUCCESS") {
+export function notificationFilterPreview(eventType, filters) {
+    if (!isShareSummaryEvent(eventType)) {
         return "匹配全部同类事件";
     }
     const parts = [];
@@ -381,55 +386,26 @@ function notificationFilterPreview(eventType, filters) {
     if (filters?.triggerTypes?.length) {
         parts.push(filters.triggerTypes.join("/"));
     }
-    return parts.join(" · ") || "匹配全部分享图成功事件";
+    return parts.join(" · ") || "匹配全部分享总结";
 }
 
-function defaultNotificationTemplate(eventType = "SHARE_SUMMARY_IMAGE_SUCCESS") {
+export function defaultNotificationTemplate(eventType = "SHARE_SUMMARY_PAGE_READY") {
     const templates = {
-        SHARE_SUMMARY_IMAGE_SUCCESS: `{{run.taskName}} 已生成分享图
+        SHARE_SUMMARY_PAGE_READY: `{{page.title}}
 
-周期：{{run.periodType}}
+任务：{{run.taskName}}
 范围：{{run.windowStartLabel}} 至 {{run.windowEndLabel}}
 链接：{{run.inputLinkCount}} 条
 
-标题：{{image.ogTitle}}
-链接：{{image.ogShareUrl}}`,
-        SHARE_SUMMARY_IMAGE_FAILED: `分享总结图片生成记录失败
+分享页：{{page.url}}`,
+        SHARE_SUMMARY_PAGE_FAILED: `分享页生成失败
 
 任务：{{run.taskName}} (#{{run.taskId}})
 执行：#{{run.id}}
-周期：{{run.periodType}}
 范围：{{run.windowStartLabel}} 至 {{run.windowEndLabel}}
 
-图片记录：#{{image.id}}
-第几次生成：{{image.attemptNo}}
-状态：{{image.status}}
-Provider：{{image.providerType}}
-模型：{{image.model}}
-尺寸：{{image.imageSize}}
-格式：{{image.outputFormat}}
-耗时：{{image.durationMs}} ms
-
-错误：{{error.type}} - {{error.message}}`,
-        SHARE_SUMMARY_AUDIO_FAILED: `分享总结音频生成记录失败
-
-任务：{{run.taskName}} (#{{run.taskId}})
-执行：#{{run.id}}
-周期：{{run.periodType}}
-范围：{{run.windowStartLabel}} 至 {{run.windowEndLabel}}
-
-音频记录：#{{audio.id}}
-第几次生成：{{audio.attemptNo}}
-状态：{{audio.status}}
-Provider：{{audio.providerType}}
-模型：{{audio.model}}
-声音：{{audio.voice}}
-语速：{{audio.speed}}
-音调：{{audio.pitch}}
-标签：{{audio.style}}
-格式：{{audio.outputFormat}}
-耗时：{{audio.durationMs}} ms
-
+状态：{{page.status}}（封面 {{page.coverStatus}} · 朗读 {{page.narrationStatus}}）
+分享页：{{page.url}}
 错误：{{error.type}} - {{error.message}}`,
         AI_PROVIDER_REQUEST_FAILED: `AI Provider 请求失败
 
@@ -462,5 +438,5 @@ Preview：{{preview.previewKey}}
 
 错误：{{error.code}} / {{error.type}} - {{error.message}}`
     };
-    return templates[eventType] || templates.SHARE_SUMMARY_IMAGE_SUCCESS;
+    return templates[eventType] || templates.SHARE_SUMMARY_PAGE_READY;
 }

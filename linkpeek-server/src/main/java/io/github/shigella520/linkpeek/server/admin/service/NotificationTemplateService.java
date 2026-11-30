@@ -41,9 +41,8 @@ public class NotificationTemplateService {
 
     public EventSchema schema(NotificationEventType eventType) {
         return switch (eventType) {
-            case SHARE_SUMMARY_IMAGE_SUCCESS -> shareSummaryImageSuccessSchema();
-            case SHARE_SUMMARY_IMAGE_FAILED -> shareSummaryImageFailedSchema();
-            case SHARE_SUMMARY_AUDIO_FAILED -> shareSummaryAudioFailedSchema();
+            case SHARE_SUMMARY_PAGE_READY -> shareSummaryPageReadySchema();
+            case SHARE_SUMMARY_PAGE_FAILED -> shareSummaryPageFailedSchema();
             case AI_PROVIDER_REQUEST_FAILED -> aiProviderRequestFailedSchema();
             case AI_PROVIDER_AUTO_DOWNGRADED -> aiProviderAutoDowngradedSchema();
             case DATA_CRAWL_REQUEST_FAILED -> dataCrawlRequestFailedSchema();
@@ -186,48 +185,34 @@ public class NotificationTemplateService {
         return json.substring(1, json.length() - 1);
     }
 
-    private EventSchema shareSummaryImageSuccessSchema() {
+    private EventSchema shareSummaryPageReadySchema() {
         List<Placeholder> placeholders = new ArrayList<>();
-        addCommonEventPlaceholders(placeholders, NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS);
+        addCommonEventPlaceholders(placeholders, NotificationEventType.SHARE_SUMMARY_PAGE_READY);
         addShareSummaryRunPlaceholders(placeholders);
-        addShareSummaryImagePlaceholders(placeholders, false);
+        addShareSummaryPagePlaceholders(placeholders, true);
+        add(placeholders, "error", "error.type", "string", "错误类型", "页面部分成功时的错误类型（例如朗读失败）；完全成功时为空。", "NarrationFailed", false);
+        add(placeholders, "error", "error.message", "string", "错误信息", "页面部分成功时的错误信息；完全成功时为空。", "朗读生成失败：TTS provider returned HTTP 500", false);
         addSystemPlaceholders(placeholders);
         return new EventSchema(
-                NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS.name(),
-                "分享总结图片生成成功",
-                "分享总结 AI 图片与公开分享页生成成功后触发。",
+                NotificationEventType.SHARE_SUMMARY_PAGE_READY.name(),
+                "分享页已生成",
+                "分享总结发布到 ParrotBox 后，封面已生成（朗读成功、未生成或失败）时触发；每次发布、重新生成封面或朗读、整体重新生成各触发一次。",
                 placeholders
         );
     }
 
-    private EventSchema shareSummaryImageFailedSchema() {
+    private EventSchema shareSummaryPageFailedSchema() {
         List<Placeholder> placeholders = new ArrayList<>();
-        addCommonEventPlaceholders(placeholders, NotificationEventType.SHARE_SUMMARY_IMAGE_FAILED);
+        addCommonEventPlaceholders(placeholders, NotificationEventType.SHARE_SUMMARY_PAGE_FAILED);
         addShareSummaryRunPlaceholders(placeholders);
-        addShareSummaryImagePlaceholders(placeholders, true);
-        add(placeholders, "error", "error.type", "string", "错误类型", "异常类简单名称；无异常对象时使用业务错误类型。", "IOException", true);
-        add(placeholders, "error", "error.message", "string", "错误信息", "图片生成记录进入失败状态时保存的错误信息。", "Image provider returned HTTP 500 body=failed", true);
+        addShareSummaryPagePlaceholders(placeholders, false);
+        add(placeholders, "error", "error.type", "string", "错误类型", "ParrotBoxHttpError、CoverFailed、PublishTimeout 等错误类型，或异常类简单名称。", "CoverFailed", true);
+        add(placeholders, "error", "error.message", "string", "错误信息", "创建分享页、封面或朗读失败的原因。", "封面生成失败：Image provider returned HTTP 500", true);
         addSystemPlaceholders(placeholders);
         return new EventSchema(
-                NotificationEventType.SHARE_SUMMARY_IMAGE_FAILED.name(),
-                "分享总结图片生成失败",
-                "分享总结图片生成记录进入 FAILED 状态后触发，包括队列满、中断、上游请求失败、下载、转码或存储失败。",
-                placeholders
-        );
-    }
-
-    private EventSchema shareSummaryAudioFailedSchema() {
-        List<Placeholder> placeholders = new ArrayList<>();
-        addCommonEventPlaceholders(placeholders, NotificationEventType.SHARE_SUMMARY_AUDIO_FAILED);
-        addShareSummaryRunPlaceholders(placeholders);
-        addShareSummaryAudioPlaceholders(placeholders);
-        add(placeholders, "error", "error.type", "string", "错误类型", "异常类简单名称；无异常对象时使用业务错误类型。", "IOException", true);
-        add(placeholders, "error", "error.message", "string", "错误信息", "音频生成记录进入失败状态时保存的错误信息。", "Audio provider returned HTTP 500 body=failed", true);
-        addSystemPlaceholders(placeholders);
-        return new EventSchema(
-                NotificationEventType.SHARE_SUMMARY_AUDIO_FAILED.name(),
-                "分享总结音频生成失败",
-                "分享总结音频生成记录进入 FAILED 状态后触发，包括队列满、中断、上游请求失败或存储失败。",
+                NotificationEventType.SHARE_SUMMARY_PAGE_FAILED.name(),
+                "分享页生成失败",
+                "分享总结发布到 ParrotBox 失败时触发：创建分享页失败、封面未生成、页面已撤销或等待超时。",
                 placeholders
         );
     }
@@ -326,49 +311,15 @@ public class NotificationTemplateService {
         add(placeholders, "run", "run.report", "string", "总结报告", "分享总结报告正文。", "本周分享内容集中在产品发布和技术实践。", false);
     }
 
-    private void addShareSummaryImagePlaceholders(List<Placeholder> placeholders, boolean includeErrorMessage) {
-        add(placeholders, "image", "image.id", "number", "图片记录 ID", "分享图记录 ID。", 99, true);
-        add(placeholders, "image", "image.runId", "number", "关联执行 ID", "关联的分享总结执行记录 ID。", 12, true);
-        add(placeholders, "image", "image.attemptNo", "number", "生成次数", "同一报告的第几次生图。", 1, true);
-        add(placeholders, "image", "image.status", "string", "图片状态", "图片状态。", includeErrorMessage ? "FAILED" : "SUCCESS", true);
-        add(placeholders, "image", "image.providerType", "string", "生图 Provider", "生图 Provider 类型快照。", "OPENAI_COMPATIBLE", true);
-        add(placeholders, "image", "image.model", "string", "生图模型", "生图模型快照。", "gpt-image-2", true);
-        add(placeholders, "image", "image.imageSize", "string", "图片尺寸", "上游生图尺寸配置快照。", "auto", true);
-        add(placeholders, "image", "image.outputFormat", "string", "输出格式", "最终输出格式。", "png", true);
-        add(placeholders, "image", "image.quality", "string", "图片质量", "图片质量配置快照。", "auto", false);
-        add(placeholders, "image", "image.imageUrl", "string", "图片 URL", "后台或公开可访问图片 URL；失败时通常为空。", "https://example.com/share-summary/og-images/token.png", !includeErrorMessage);
-        add(placeholders, "image", "image.ogImageUrl", "string", "OG 图片 URL", "可用于 og:image 的公开图片 URL；失败时通常为空。", "https://example.com/share-summary/og-images/token.png", !includeErrorMessage);
-        add(placeholders, "image", "image.ogPageUrl", "string", "OG 分享页 URL", "带完整 Open Graph meta 的公开分享页 URL；失败时通常为空。", "https://example.com/share-summary/reports/token", !includeErrorMessage);
-        add(placeholders, "image", "image.ogShareUrl", "string", "推荐转发 URL", "推荐转发 URL，第一版等同于 ogPageUrl；失败时通常为空。", "https://example.com/share-summary/reports/token", !includeErrorMessage);
-        add(placeholders, "image", "image.ogTitle", "string", "OG 标题", "Open Graph 标题。", "LinkPeek - 2026年第22周周报", true);
-        add(placeholders, "image", "image.ogDescription", "string", "OG 描述", "Open Graph 描述。", "本报告汇总了 2026-05-25 至 2026-06-01 的链接分享与内容洞察。", true);
-        add(placeholders, "image", "image.durationMs", "number", "生图耗时", "生图耗时。", 65000, true);
-        add(placeholders, "image", "image.createdAt", "number", "图片创建时间", "图片记录创建时间，epoch milliseconds。", 1770000000000L, true);
-        add(placeholders, "image", "image.startedAt", "number", "生图开始时间", "生图开始时间，epoch milliseconds。", 1770000000000L, false);
-        add(placeholders, "image", "image.finishedAt", "number", "生图结束时间", "生图结束时间，epoch milliseconds。", 1770000065000L, true);
-        if (includeErrorMessage) {
-            add(placeholders, "image", "image.errorMessage", "string", "图片错误信息", "图片生成失败时保存的错误信息。", "Image provider returned HTTP 500 body=failed", true);
-        }
-    }
-
-    private void addShareSummaryAudioPlaceholders(List<Placeholder> placeholders) {
-        add(placeholders, "audio", "audio.id", "number", "音频记录 ID", "音频记录 ID。", 88, true);
-        add(placeholders, "audio", "audio.runId", "number", "关联执行 ID", "关联的分享总结执行记录 ID。", 12, true);
-        add(placeholders, "audio", "audio.attemptNo", "number", "生成次数", "同一报告的第几次音频生成。", 1, true);
-        add(placeholders, "audio", "audio.status", "string", "音频状态", "音频状态。", "FAILED", true);
-        add(placeholders, "audio", "audio.providerType", "string", "音频 Provider", "音频 Provider 类型快照。", "OPENAI_COMPATIBLE", true);
-        add(placeholders, "audio", "audio.model", "string", "音频模型", "音频模型快照。", "tts-1", false);
-        add(placeholders, "audio", "audio.voice", "string", "声音", "音频声音配置快照。", "zh-CN-YunhaoNeural", true);
-        add(placeholders, "audio", "audio.speed", "number", "语速", "音频语速配置快照。", 1.2, true);
-        add(placeholders, "audio", "audio.pitch", "number", "音调", "音频音调配置快照。", 0, true);
-        add(placeholders, "audio", "audio.style", "string", "风格", "音频风格配置快照。", "newscast", false);
-        add(placeholders, "audio", "audio.outputFormat", "string", "输出格式", "最终输出格式。", "mp3", true);
-        add(placeholders, "audio", "audio.audioUrl", "string", "音频 URL", "后台或公开可访问音频 URL；失败时通常为空。", "https://example.com/share-summary/audios/token.mp3", false);
-        add(placeholders, "audio", "audio.durationMs", "number", "音频生成耗时", "音频生成耗时。", 12000, true);
-        add(placeholders, "audio", "audio.createdAt", "number", "音频创建时间", "音频记录创建时间，epoch milliseconds。", 1770000000000L, true);
-        add(placeholders, "audio", "audio.startedAt", "number", "音频开始时间", "音频开始时间，epoch milliseconds。", 1770000000000L, false);
-        add(placeholders, "audio", "audio.finishedAt", "number", "音频结束时间", "音频结束时间，epoch milliseconds。", 1770000012000L, true);
-        add(placeholders, "audio", "audio.errorMessage", "string", "音频错误信息", "音频生成失败时保存的错误信息。", "Audio provider returned HTTP 500 body=failed", true);
+    private void addShareSummaryPagePlaceholders(List<Placeholder> placeholders, boolean ready) {
+        add(placeholders, "page", "page.id", "string", "分享页 ID", "ParrotBox 分享页 ID；创建失败时为空。", "q1w2e3r4t5y6u7i8", ready);
+        add(placeholders, "page", "page.url", "string", "分享页链接", "ParrotBox 公开分享页 URL；创建失败时为空。", "https://parrotbox.example.com/p/q1w2e3r4t5y6u7i8", ready);
+        add(placeholders, "page", "page.title", "string", "分享页标题", "分享页标题，例如 LinkPeek - 2026年第22周周报。", "LinkPeek - 2026年第22周周报", true);
+        add(placeholders, "page", "page.status", "string", "发布状态", ready ? "READY 或 PARTIAL。" : "PARTIAL 或 FAILED。", ready ? "READY" : "FAILED", true);
+        add(placeholders, "page", "page.coverUrl", "string", "封面 URL", "封面图片 URL；未生成时为空。", "https://parrotbox.example.com/p/q1w2e3r4t5y6u7i8/cover.png?v=1", ready);
+        add(placeholders, "page", "page.coverStatus", "string", "封面状态", "SKIPPED、PENDING、GENERATING、READY 或 FAILED。", ready ? "READY" : "FAILED", true);
+        add(placeholders, "page", "page.narrationUrl", "string", "朗读 URL", "朗读音频 URL；未生成时为空。", "https://parrotbox.example.com/p/q1w2e3r4t5y6u7i8/audio.mp3?v=1", false);
+        add(placeholders, "page", "page.narrationStatus", "string", "朗读状态", "SKIPPED、PENDING、GENERATING、READY 或 FAILED。", "READY", true);
     }
 
     private void addAiProviderPlaceholders(List<Placeholder> placeholders) {

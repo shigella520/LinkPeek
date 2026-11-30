@@ -14,7 +14,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Configuration
 public class StatisticsConfiguration {
@@ -61,6 +66,36 @@ public class StatisticsConfiguration {
     }
 
     public static final class StatisticsSchemaInitializer {
+        static final List<String> LEGACY_SHARE_SUMMARY_PUBLISHING_TABLES = List.of(
+                "share_summary_image",
+                "share_summary_image_config",
+                "share_summary_audio",
+                "share_summary_audio_config",
+                "share_summary_publication",
+                "share_summary_revision",
+                "share_summary_regeneration_request",
+                "share_summary_audio_token"
+        );
+        /** Old image/audio event placeholders with a direct share page equivalent. */
+        static final Map<String, String> LEGACY_SHARE_SUMMARY_PLACEHOLDERS = legacyShareSummaryPlaceholders();
+
+        private static Map<String, String> legacyShareSummaryPlaceholders() {
+            Map<String, String> placeholders = new LinkedHashMap<>();
+            placeholders.put("image.ogShareUrl", "page.url");
+            placeholders.put("image.ogPageUrl", "page.url");
+            placeholders.put("image.ogTitle", "page.title");
+            placeholders.put("image.ogImageUrl", "page.coverUrl");
+            placeholders.put("image.imageUrl", "page.coverUrl");
+            placeholders.put("image.status", "page.coverStatus");
+            placeholders.put("image.errorMessage", "error.message");
+            placeholders.put("image.runId", "run.id");
+            placeholders.put("audio.audioUrl", "page.narrationUrl");
+            placeholders.put("audio.status", "page.narrationStatus");
+            placeholders.put("audio.errorMessage", "error.message");
+            placeholders.put("audio.runId", "run.id");
+            return java.util.Collections.unmodifiableMap(placeholders);
+        }
+
         public StatisticsSchemaInitializer(
                 DataSource dataSource,
                 ResourceDatabasePopulator statisticsSchemaPopulator
@@ -92,108 +127,104 @@ public class StatisticsConfiguration {
             ensureColumn(jdbcTemplate, "share_summary_task", "period_selection_mode", "TEXT NOT NULL DEFAULT 'CURRENT'");
             ensureColumn(jdbcTemplate, "share_summary_run", "ai_input_tokens", "INTEGER");
             ensureColumn(jdbcTemplate, "share_summary_run", "ai_output_tokens", "INTEGER");
-            ensureTable(jdbcTemplate, "share_summary_image_config", """
-                    CREATE TABLE IF NOT EXISTS share_summary_image_config (
-                        id INTEGER PRIMARY KEY,
-                        enabled INTEGER NOT NULL DEFAULT 0,
-                        auto_generate INTEGER NOT NULL DEFAULT 0,
-                        provider_type TEXT NOT NULL DEFAULT 'OPENAI_COMPATIBLE',
-                        base_url TEXT NOT NULL DEFAULT '',
-                        endpoint_path TEXT NOT NULL DEFAULT '/v1/images/generations',
-                        api_key TEXT NOT NULL DEFAULT '',
-                        model TEXT NOT NULL DEFAULT '',
-                        image_size TEXT NOT NULL DEFAULT 'auto',
-                        quality TEXT NOT NULL DEFAULT 'auto',
-                        output_format TEXT NOT NULL DEFAULT 'png',
-                        style_prompt TEXT NOT NULL DEFAULT '',
-                        request_timeout_seconds INTEGER NOT NULL DEFAULT 300,
-                        updated_at INTEGER NOT NULL DEFAULT 0
-                    )
-                    """);
-            ensureTable(jdbcTemplate, "share_summary_image", """
-                    CREATE TABLE IF NOT EXISTS share_summary_image (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        run_id INTEGER NOT NULL,
-                        attempt_no INTEGER NOT NULL,
-                        status TEXT NOT NULL,
-                        provider_type TEXT NOT NULL,
-                        model TEXT NOT NULL,
-                        image_size TEXT NOT NULL,
-                        output_format TEXT NOT NULL,
-                        quality TEXT,
-                        style_prompt_snapshot TEXT,
-                        prompt_snapshot TEXT NOT NULL,
-                        storage_key TEXT,
-                        public_token TEXT NOT NULL,
-                        image_url TEXT,
-                        og_image_url TEXT,
-                        og_page_url TEXT,
-                        og_title TEXT NOT NULL,
-                        og_description TEXT NOT NULL,
-                        raw_response_snapshot TEXT,
-                        error_message TEXT,
-                        duration_ms INTEGER NOT NULL DEFAULT 0,
-                        created_at INTEGER NOT NULL,
-                        started_at INTEGER,
-                        finished_at INTEGER
-                    )
-                    """);
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_share_summary_image_run_id ON share_summary_image (run_id)");
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_share_summary_image_status ON share_summary_image (status)");
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_share_summary_image_created_at ON share_summary_image (created_at)");
-            jdbcTemplate.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_share_summary_image_public_token ON share_summary_image (public_token)");
-            ensureColumn(jdbcTemplate, "share_summary_image_config", "endpoint_path", "TEXT NOT NULL DEFAULT '/v1/images/generations'");
-            ensureColumn(jdbcTemplate, "share_summary_image_config", "quality", "TEXT NOT NULL DEFAULT 'auto'");
-            ensureColumn(jdbcTemplate, "share_summary_image", "quality", "TEXT");
-            ensureTable(jdbcTemplate, "share_summary_audio_config", """
-                    CREATE TABLE IF NOT EXISTS share_summary_audio_config (
-                        id INTEGER PRIMARY KEY,
-                        enabled INTEGER NOT NULL DEFAULT 0,
-                        auto_generate INTEGER NOT NULL DEFAULT 0,
-                        provider_type TEXT NOT NULL DEFAULT 'OPENAI_COMPATIBLE',
-                        base_url TEXT NOT NULL DEFAULT 'https://tts.wangwangit.com',
-                        endpoint_path TEXT NOT NULL DEFAULT '/v1/audio/speech',
-                        api_key TEXT NOT NULL DEFAULT '',
-                        model TEXT NOT NULL DEFAULT '',
-                        voice TEXT NOT NULL DEFAULT 'zh-CN-YunhaoNeural',
-                        speed REAL NOT NULL DEFAULT 1.2,
-                        pitch INTEGER NOT NULL DEFAULT 0,
-                        style TEXT NOT NULL DEFAULT 'newscast',
-                        output_format TEXT NOT NULL DEFAULT 'mp3',
-                        request_timeout_seconds INTEGER NOT NULL DEFAULT 120,
-                        updated_at INTEGER NOT NULL DEFAULT 0
-                    )
-                    """);
-            ensureTable(jdbcTemplate, "share_summary_audio", """
-                    CREATE TABLE IF NOT EXISTS share_summary_audio (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        run_id INTEGER NOT NULL,
-                        attempt_no INTEGER NOT NULL,
-                        status TEXT NOT NULL,
-                        provider_type TEXT NOT NULL,
-                        model TEXT,
-                        voice TEXT NOT NULL,
-                        speed REAL NOT NULL,
-                        pitch INTEGER NOT NULL,
-                        style TEXT NOT NULL,
-                        output_format TEXT NOT NULL,
-                        text_snapshot TEXT NOT NULL,
-                        storage_key TEXT,
-                        audio_url TEXT,
-                        play_count INTEGER NOT NULL DEFAULT 0,
-                        raw_response_snapshot TEXT,
-                        error_message TEXT,
-                        duration_ms INTEGER NOT NULL DEFAULT 0,
-                        created_at INTEGER NOT NULL,
-                        started_at INTEGER,
-                        finished_at INTEGER
-                    )
-                    """);
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_share_summary_audio_run_id ON share_summary_audio (run_id)");
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_share_summary_audio_status ON share_summary_audio (status)");
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_share_summary_audio_created_at ON share_summary_audio (created_at)");
-            ensureColumn(jdbcTemplate, "share_summary_audio", "play_count", "INTEGER NOT NULL DEFAULT 0");
+            ensureShareSummaryPageColumns(jdbcTemplate);
+            dropLegacyShareSummaryPublishing(jdbcTemplate);
             ensureNotificationTables(jdbcTemplate);
+            migrateShareSummaryNotificationTasks(jdbcTemplate);
+        }
+
+        private void ensureShareSummaryPageColumns(JdbcTemplate jdbcTemplate) {
+            ensureColumn(jdbcTemplate, "share_summary_run", "parrotbox_page_id", "TEXT");
+            ensureColumn(jdbcTemplate, "share_summary_run", "parrotbox_page_url", "TEXT");
+            ensureColumn(jdbcTemplate, "share_summary_run", "page_status", "TEXT NOT NULL DEFAULT 'NOT_PUBLISHED'");
+            ensureColumn(jdbcTemplate, "share_summary_run", "cover_status", "TEXT");
+            ensureColumn(jdbcTemplate, "share_summary_run", "cover_url", "TEXT");
+            ensureColumn(jdbcTemplate, "share_summary_run", "narration_status", "TEXT");
+            ensureColumn(jdbcTemplate, "share_summary_run", "narration_url", "TEXT");
+            ensureColumn(jdbcTemplate, "share_summary_run", "publish_error", "TEXT");
+            ensureColumn(jdbcTemplate, "share_summary_run", "publish_requested_at", "INTEGER");
+            ensureColumn(jdbcTemplate, "share_summary_run", "publish_settled_at", "INTEGER");
+            ensureColumn(jdbcTemplate, "share_summary_run", "regeneration_status", "TEXT");
+            ensureColumn(jdbcTemplate, "share_summary_run", "regeneration_error", "TEXT");
+            ensureColumn(jdbcTemplate, "share_summary_run", "regeneration_request_key", "TEXT");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_share_summary_run_page_status ON share_summary_run (page_status)");
+        }
+
+        /**
+         * Share images, audio, public report pages and the version store moved to ParrotBox; their
+         * history is abandoned. Each "整体重新生成" version was an extra share_summary_run row linked
+         * through share_summary_revision; the admin showed the published version's text under the
+         * original run. That text is copied into the original run before the version rows are deleted,
+         * so each report appears once with the text it last showed. Every step is safe to repeat.
+         */
+        private void dropLegacyShareSummaryPublishing(JdbcTemplate jdbcTemplate) {
+            if (tableExists(jdbcTemplate, "share_summary_revision")) {
+                if (tableExists(jdbcTemplate, "share_summary_publication")) {
+                    jdbcTemplate.update("""
+                            UPDATE share_summary_run
+                            SET (status, link_count, unique_link_count, input_link_count, prompt_snapshot,
+                                 ai_provider_names, ai_duration_ms, ai_input_tokens, ai_output_tokens,
+                                 report, error_message, finished_at) = (
+                                SELECT v.status, v.link_count, v.unique_link_count, v.input_link_count, v.prompt_snapshot,
+                                       v.ai_provider_names, v.ai_duration_ms, v.ai_input_tokens, v.ai_output_tokens,
+                                       v.report, v.error_message, v.finished_at
+                                FROM share_summary_publication p
+                                JOIN share_summary_run v ON v.id = p.published_run_id
+                                WHERE p.root_run_id = share_summary_run.id
+                            )
+                            WHERE id IN (
+                                SELECT p.root_run_id
+                                FROM share_summary_publication p
+                                JOIN share_summary_run v ON v.id = p.published_run_id
+                                WHERE p.published_run_id != p.root_run_id
+                                  AND v.status = 'SUCCESS'
+                            )
+                            """);
+                }
+                jdbcTemplate.update("""
+                        DELETE FROM share_summary_run
+                        WHERE id IN (SELECT run_id FROM share_summary_revision WHERE run_id != root_run_id)
+                        """);
+            }
+            for (String table : LEGACY_SHARE_SUMMARY_PUBLISHING_TABLES) {
+                jdbcTemplate.execute("DROP TABLE IF EXISTS " + table);
+            }
+        }
+
+        /**
+         * The three image/audio share summary events were replaced by the share page events. Tasks
+         * keep their channels and filters; template placeholders with a clear new equivalent are
+         * rewritten, others are left as they are (the task then fails template validation until edited).
+         */
+        private void migrateShareSummaryNotificationTasks(JdbcTemplate jdbcTemplate) {
+            List<Map<String, Object>> tasks = jdbcTemplate.queryForList("""
+                    SELECT id, event_type, template_json
+                    FROM notification_task
+                    WHERE event_type IN ('SHARE_SUMMARY_IMAGE_SUCCESS', 'SHARE_SUMMARY_IMAGE_FAILED', 'SHARE_SUMMARY_AUDIO_FAILED')
+                    """);
+            for (Map<String, Object> task : tasks) {
+                String eventType = String.valueOf(task.get("event_type"));
+                String newEventType = "SHARE_SUMMARY_IMAGE_SUCCESS".equals(eventType)
+                        ? "SHARE_SUMMARY_PAGE_READY"
+                        : "SHARE_SUMMARY_PAGE_FAILED";
+                Object template = task.get("template_json");
+                jdbcTemplate.update(
+                        "UPDATE notification_task SET event_type = ?, template_json = ? WHERE id = ?",
+                        newEventType,
+                        template == null ? null : rewriteLegacyShareSummaryPlaceholders(template.toString()),
+                        task.get("id")
+                );
+            }
+        }
+
+        static String rewriteLegacyShareSummaryPlaceholders(String template) {
+            String rewritten = template;
+            for (Map.Entry<String, String> entry : LEGACY_SHARE_SUMMARY_PLACEHOLDERS.entrySet()) {
+                rewritten = Pattern.compile("\\{\\{\\s*" + Pattern.quote(entry.getKey()) + "\\s*}}")
+                        .matcher(rewritten)
+                        .replaceAll(Matcher.quoteReplacement("{{" + entry.getValue() + "}}"));
+            }
+            return rewritten;
         }
 
         private void ensureNotificationTables(JdbcTemplate jdbcTemplate) {
@@ -283,7 +314,6 @@ public class StatisticsConfiguration {
                     || !columnExists(jdbcTemplate, "share_summary_task", "day_of_month")) {
                 return;
             }
-            jdbcTemplate.execute("DROP TABLE IF EXISTS share_summary_image");
             jdbcTemplate.execute("DROP TABLE IF EXISTS share_summary_run");
             jdbcTemplate.execute("DROP TABLE IF EXISTS share_summary_task");
             jdbcTemplate.execute("""

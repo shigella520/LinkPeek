@@ -6,14 +6,10 @@ import io.github.shigella520.linkpeek.core.model.PreviewKey;
 import io.github.shigella520.linkpeek.core.model.PreviewMetadata;
 import io.github.shigella520.linkpeek.core.provider.PreviewProvider;
 import io.github.shigella520.linkpeek.server.admin.model.AiProviderRecord;
-import io.github.shigella520.linkpeek.server.admin.model.ShareSummaryImageRecord;
 import io.github.shigella520.linkpeek.server.admin.model.ShareSummaryRunRecord;
 import io.github.shigella520.linkpeek.server.admin.service.NotificationEventPublisher;
 import io.github.shigella520.linkpeek.server.admin.service.AiTitleConfigService;
 import io.github.shigella520.linkpeek.server.admin.service.ProviderConfigService;
-import io.github.shigella520.linkpeek.server.admin.service.OpenAiCompatibleAudioClient;
-import io.github.shigella520.linkpeek.server.admin.service.OpenAiCompatibleImageClient;
-import io.github.shigella520.linkpeek.server.admin.service.ShareSummaryAudioProvider;
 import io.github.shigella520.linkpeek.server.ai.AiTextPrompt;
 import io.github.shigella520.linkpeek.server.ai.AiProviderDowngradeService;
 import io.github.shigella520.linkpeek.server.ai.OpenAiCompatibleTextClient;
@@ -128,12 +124,6 @@ class PreviewControllerTest {
     private TestOpenAiCompatibleTextClient testOpenAiCompatibleTextClient;
 
     @Autowired
-    private TestOpenAiCompatibleImageClient testOpenAiCompatibleImageClient;
-
-    @Autowired
-    private TestOpenAiCompatibleAudioClient testOpenAiCompatibleAudioClient;
-
-    @Autowired
     private NotificationEventPublisher notificationService;
 
     @Autowired
@@ -164,10 +154,6 @@ class PreviewControllerTest {
         Files.deleteIfExists(TEST_SERVICE_LOG);
         jdbcTemplate.execute("DELETE FROM stats_event");
         jdbcTemplate.execute("DELETE FROM stats_link");
-        jdbcTemplate.execute("DELETE FROM share_summary_image");
-        jdbcTemplate.execute("DELETE FROM share_summary_image_config");
-        jdbcTemplate.execute("DELETE FROM share_summary_audio");
-        jdbcTemplate.execute("DELETE FROM share_summary_audio_config");
         jdbcTemplate.execute("DELETE FROM share_summary_run");
         jdbcTemplate.execute("DELETE FROM share_summary_task");
         jdbcTemplate.execute("DELETE FROM notification_delivery");
@@ -180,8 +166,6 @@ class PreviewControllerTest {
 
         testPreviewProvider.reset();
         testOpenAiCompatibleTextClient.reset();
-        testOpenAiCompatibleImageClient.reset();
-        testOpenAiCompatibleAudioClient.reset();
         statisticsEventDeduplicator.clear();
     }
 
@@ -299,7 +283,7 @@ class PreviewControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(org.springframework.http.MediaType.TEXT_HTML))
                 .andExpect(content().string(containsString("LinkPeek Admin")))
-                .andExpect(content().string(containsString("/admin/styles.css?v=20261125-report-workspace")))
+                .andExpect(content().string(containsString("/admin/styles.css?v=20261130-parrotbox")))
                 .andExpect(content().string(containsString("https://github.com/shigella520/LinkPeek")))
                 .andExpect(content().string(containsString("brand-text")))
                 .andExpect(content().string(containsString("<script type=\"module\" src=\"/admin/js/main.js\"></script>")))
@@ -358,7 +342,7 @@ class PreviewControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(org.springframework.http.MediaType.TEXT_HTML))
                 .andExpect(content().string(containsString("login-form")))
-                .andExpect(content().string(containsString("/admin/styles.css?v=20261125-report-workspace")))
+                .andExpect(content().string(containsString("/admin/styles.css?v=20261130-parrotbox")))
                 .andExpect(content().string(containsString("class=\"login-head brand-mark\"")))
                 .andExpect(content().string(containsString("class=\"brand-text\"")))
                 .andExpect(content().string(not(containsString(">Management<"))))
@@ -1488,350 +1472,74 @@ class PreviewControllerTest {
     }
 
     @Test
-    void adminShareSummaryImageConfigGenerationAndPublicOgEndpoints() throws Exception {
+    void shareSummaryRunWithoutParrotBoxStaysUnpublishedAndLegacyPublishingRoutesAreGone() throws Exception {
         Cookie cookie = adminCookie();
-        long now = System.currentTimeMillis();
-        testOpenAiCompatibleTextClient.generatedText.set("""
-                # 分享总结报告正文
-
-                ## 关键洞察
-
-                - 链接分享增长
-                - **内容洞察**稳定
-                - [图片测试标题](https://example.com/image)
-                - 裸链接 https://example.com/plain
-                """);
+        testOpenAiCompatibleTextClient.generatedText.set("# 分享总结报告正文\n\n- 内容洞察稳定");
         jdbcTemplate.update(
                 "INSERT INTO ai_provider (name, enabled, sort_order, base_url, api_kind, model, effort, api_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                "local", 1, 1, "https://api.openai.com/v1", "RESPONSES", "test-model", "low", "test-key", now
+                "local", 1, 1, "https://api.openai.com/v1", "RESPONSES", "test-model", "low", "test-key", System.currentTimeMillis()
         );
-
-        mockMvc.perform(get("/api/admin/share-summary/image-config"))
-                .andExpect(status().isUnauthorized());
-
-        mockMvc.perform(get("/api/admin/share-summary/audio-config")
-                        .cookie(cookie))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.baseUrl").value("https://tts.wangwangit.com"))
-                .andExpect(jsonPath("$.endpointPath").value("/v1/audio/speech"))
-                .andExpect(jsonPath("$.model").value(""))
-                .andExpect(jsonPath("$.voice").value("zh-CN-YunhaoNeural"))
-                .andExpect(jsonPath("$.speed").value(1.2))
-                .andExpect(jsonPath("$.pitch").value(0))
-                .andExpect(jsonPath("$.style").value("newscast"));
-
-        mockMvc.perform(put("/api/admin/share-summary/image-config")
-                        .cookie(cookie)
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"enabled":true,"autoGenerate":false,"providerType":"OPENAI_COMPATIBLE","baseUrl":"https://api.example.com","endpointPath":"/v1/images/generations","apiKey":"sk-image","model":"image-model","imageSize":"auto","quality":"auto","outputFormat":"png","stylePrompt":"科技感数据报告","requestTimeoutSeconds":300}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.enabled").value(true))
-                .andExpect(jsonPath("$.apiKeyConfigured").value(true))
-                .andExpect(jsonPath("$.model").value("image-model"));
-
-        mockMvc.perform(put("/api/admin/share-summary/image-config")
-                        .cookie(cookie)
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"enabled":true,"autoGenerate":false,"providerType":"OPENAI_COMPATIBLE","baseUrl":"https://api.example.com","endpointPath":"/v1/images/generations","apiKey":"","model":"image-model-2","imageSize":"auto","quality":"auto","outputFormat":"png","stylePrompt":"科技感数据报告","requestTimeoutSeconds":300}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.apiKeyConfigured").value(true))
-                .andExpect(jsonPath("$.model").value("image-model-2"));
-        org.junit.jupiter.api.Assertions.assertEquals("sk-image", jdbcTemplate.queryForObject("SELECT api_key FROM share_summary_image_config WHERE id = 1", String.class));
-
-        mockMvc.perform(put("/api/admin/share-summary/audio-config")
-                        .cookie(cookie)
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"enabled":true,"autoGenerate":false,"providerType":"OPENAI_COMPATIBLE","baseUrl":"https://tts.wangwangit.com","endpointPath":"/v1/audio/speech","apiKey":"","model":"","voice":"zh-CN-YunhaoNeural","speed":1.2,"pitch":0,"style":"newscast","outputFormat":"mp3","requestTimeoutSeconds":120}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.enabled").value(true))
-                .andExpect(jsonPath("$.model").value(""))
-                .andExpect(jsonPath("$.pitch").value(0));
-
-        mockMvc.perform(post("/api/admin/share-summary/audio-config/test")
-                        .cookie(cookie)
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"enabled":true,"autoGenerate":false,"providerType":"OPENAI_COMPATIBLE","baseUrl":"https://tts.wangwangit.com","endpointPath":"/v1/audio/speech","apiKey":"","model":"","voice":"zh-CN-YunhaoNeural","speed":1.2,"pitch":0,"style":"newscast","outputFormat":"mp3","requestTimeoutSeconds":120}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.responseBytes").value(testMp3Bytes().length))
-                .andExpect(jsonPath("$.durationMs").value(19))
-                .andExpect(jsonPath("$.audioUrl", containsString("/api/admin/share-summary/audio-config/test-audio.mp3?v=")));
-        mockMvc.perform(get("/api/admin/share-summary/audio-config/test-audio.mp3")
-                        .cookie(cookie))
-                .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
-                .andExpect(content().contentType("audio/mpeg"))
-                .andExpect(content().bytes(testMp3Bytes()));
-        org.junit.jupiter.api.Assertions.assertEquals("俺老孙有七十二般变化，一个筋斗云就是十万八千里！", testOpenAiCompatibleAudioClient.input.get());
-        testOpenAiCompatibleAudioClient.reset();
-
         mockMvc.perform(post("/api/admin/share-summary/tasks")
                         .cookie(cookie)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("""
-                                {"name":"图片总结","enabled":false,"periodType":"MONTHLY","runTime":"09:00","prompt":"总结","maxLinks":5,"minLinks":1}
+                                {"name":"月度总结","enabled":false,"periodType":"MONTHLY","runTime":"09:00","prompt":"总结","maxLinks":5,"minLinks":1}
                                 """))
                 .andExpect(status().isOk());
-        Long taskId = jdbcTemplate.queryForObject("SELECT id FROM share_summary_task WHERE name = ?", Long.class, "图片总结");
+        Long taskId = jdbcTemplate.queryForObject("SELECT id FROM share_summary_task WHERE name = ?", Long.class, "月度总结");
         ExpectedWindow window = currentMonthlyManualWindow();
-        insertStatsLink("image-key", "https://example.com/image", "图片测试标题", window.start() + 1_000L);
-        insertPreviewCreatedEvent("image-key", "https://source.example.com/image", window.start() + 1_000L, true, true);
+        insertStatsLink("monthly-key", "https://example.com/monthly", "月度测试标题", window.start() + 1_000L);
+        insertPreviewCreatedEvent("monthly-key", "https://source.example.com/monthly", window.start() + 1_000L, true, true);
 
         mockMvc.perform(post("/api/admin/share-summary/tasks/{taskId}/run", taskId)
                         .cookie(cookie))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCESS"))
-                .andExpect(jsonPath("$.imageStatus").value("NOT_GENERATED"));
+                .andExpect(jsonPath("$.pageStatus").value("NOT_PUBLISHED"))
+                .andExpect(jsonPath("$.shareTitle").value(containsString("LinkPeek - ")))
+                .andExpect(jsonPath("$.regenerationRequestKey").doesNotExist());
         Long runId = jdbcTemplate.queryForObject("SELECT id FROM share_summary_run WHERE task_id = ?", Long.class, taskId);
 
-        mockMvc.perform(post("/api/admin/share-summary/runs/{runId}/image", runId)
-                        .cookie(cookie))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value(isIn(List.of("PENDING", "GENERATING"))));
-
-        waitForImageSuccess(runId);
-        org.junit.jupiter.api.Assertions.assertEquals(1, testOpenAiCompatibleImageClient.requests.get());
-        org.junit.jupiter.api.Assertions.assertTrue(testOpenAiCompatibleImageClient.prompt.get().contains("LinkPeek - "));
-        org.junit.jupiter.api.Assertions.assertTrue(testOpenAiCompatibleImageClient.prompt.get().contains("科技感数据报告"));
-
         mockMvc.perform(get("/api/admin/share-summary/runs/{runId}", runId)
                         .cookie(cookie))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.imageStatus").value("SUCCESS"))
-                .andExpect(jsonPath("$.audioStatus").value("NOT_GENERATED"))
-                .andExpect(jsonPath("$.ogImageUrl").value(containsString("/share-summary/og-images/")))
-                .andExpect(jsonPath("$.ogPageUrl").value(containsString("/share-summary/reports/")))
-                .andExpect(jsonPath("$.ogTitle").value(containsString("LinkPeek - ")))
-                .andExpect(jsonPath("$.ogDescription").value(containsString("链接分享与内容洞察")));
-
-        mockMvc.perform(get("/api/admin/share-summary/runs")
-                        .cookie(cookie)
-                        .param("taskId", String.valueOf(taskId)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].imageStatus").value("SUCCESS"))
-                .andExpect(jsonPath("$.items[0].ogImageUrl").value(containsString("/share-summary/og-images/")));
-
-        String publicToken = jdbcTemplate.queryForObject("SELECT public_token FROM share_summary_image WHERE run_id = ?", String.class, runId);
-        mockMvc.perform(get("/share-summary/og-images/{publicToken}.png", publicToken))
-                .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "image/png"));
-
-        mockMvc.perform(get("/share-summary/audios/{publicToken}.mp3", publicToken))
-                .andExpect(status().isNotFound());
-
-        mockMvc.perform(post("/api/admin/share-summary/runs/{runId}/audio", runId)
+                .andExpect(jsonPath("$.reportHtml").value(containsString("<h2>分享总结报告正文</h2>")))
+                .andExpect(jsonPath("$.pageUrl").doesNotExist())
+                .andExpect(jsonPath("$.imageStatus").doesNotExist())
+                .andExpect(jsonPath("$.audioStatus").doesNotExist());
+        mockMvc.perform(post("/api/admin/share-summary/runs/{runId}/publish", runId)
                         .cookie(cookie))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value(isIn(List.of("PENDING", "GENERATING"))));
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("ParrotBox")));
 
-        waitForAudioSuccess(runId);
-        org.junit.jupiter.api.Assertions.assertEquals(1, testOpenAiCompatibleAudioClient.requests.get());
-        org.junit.jupiter.api.Assertions.assertEquals("", testOpenAiCompatibleAudioClient.config.get().getModel());
-        org.junit.jupiter.api.Assertions.assertEquals(0, testOpenAiCompatibleAudioClient.config.get().getPitch());
-        org.junit.jupiter.api.Assertions.assertTrue(testOpenAiCompatibleAudioClient.input.get().contains("LinkPeek - "));
-        org.junit.jupiter.api.Assertions.assertTrue(testOpenAiCompatibleAudioClient.input.get().contains("分享总结报告正文"));
-        org.junit.jupiter.api.Assertions.assertTrue(testOpenAiCompatibleAudioClient.input.get().contains("内容洞察稳定"));
-        org.junit.jupiter.api.Assertions.assertTrue(testOpenAiCompatibleAudioClient.input.get().contains("图片测试标题"));
-        org.junit.jupiter.api.Assertions.assertFalse(testOpenAiCompatibleAudioClient.input.get().contains("# 分享总结报告正文"));
-        org.junit.jupiter.api.Assertions.assertFalse(testOpenAiCompatibleAudioClient.input.get().contains("**内容洞察**"));
-        org.junit.jupiter.api.Assertions.assertFalse(testOpenAiCompatibleAudioClient.input.get().contains("[图片测试标题](https://example.com/image)"));
-
-        mockMvc.perform(get("/api/admin/share-summary/runs/{runId}", runId)
-                        .cookie(cookie))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.audioStatus").value("SUCCESS"))
-                .andExpect(jsonPath("$.audioUrl").value(containsString("/share-summary/audios/")));
-
-        mockMvc.perform(get("/share-summary/audios/{publicToken}.mp3", publicToken))
-                .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "audio/mpeg"));
-
-        String reportPage = mockMvc.perform(get("/share-summary/reports/{publicToken}", publicToken))
-                .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
-                .andExpect(content().string(not(containsString("<style>"))))
-                .andExpect(content().string(not(containsString("<script>"))))
-                .andExpect(content().string(containsString("og:title")))
-                .andExpect(content().string(containsString("og:image")))
-                .andExpect(content().string(containsString("og:audio")))
-                .andExpect(content().string(containsString("og:audio:secure_url")))
-                .andExpect(content().string(containsString("og:audio:type")))
-                .andExpect(content().string(containsString("audio/mpeg")))
-                .andExpect(content().string(containsString("<link rel=\"stylesheet\" href=\"/dashboard/styles.css?v=20260612-report-topbar-polish\">")))
-                .andExpect(content().string(containsString("LinkPeek Share Report")))
-                .andExpect(content().string(containsString("class=\"icon-link project-link\"")))
-                .andExpect(content().string(containsString("href=\"https://github.com/shigella520/LinkPeek\"")))
-                .andExpect(content().string(containsString("aria-label=\"打开 LinkPeek 项目\"")))
-                .andExpect(content().string(containsString("data-report-image-viewer")))
-                .andExpect(content().string(containsString("report-image-viewer-stage")))
-                .andExpect(content().string(containsString("aria-label=\"查看分享图\"")))
-                .andExpect(content().string(containsString("aria-label=\"关闭图片预览\"")))
-                .andExpect(content().string(containsString("data-audio-reader")))
-                .andExpect(content().string(containsString("data-audio-element")))
-                .andExpect(content().string(containsString("/share-summary/audios/")))
-                .andExpect(content().string(containsString("data-audio-status>准备播放</div>")))
-                .andExpect(content().string(not(containsString("服务端语音"))))
-                .andExpect(content().string(containsString("data-reader")))
-                .andExpect(content().string(containsString("data-reader-voice")))
-                .andExpect(content().string(containsString("<option value=\"1.0\">1.0x</option>")))
-                .andExpect(content().string(containsString("<option value=\"1.1\">1.1x</option>")))
-                .andExpect(content().string(containsString("<option value=\"1.2\">1.2x</option>")))
-                .andExpect(content().string(containsString("<option value=\"1.3\">1.3x</option>")))
-                .andExpect(content().string(containsString("<option value=\"1.4\">1.4x</option>")))
-                .andExpect(content().string(containsString("<option value=\"1.5\">1.5x</option>")))
-                .andExpect(content().string(containsString("<option value=\"1.8\">1.8x</option>")))
-                .andExpect(content().string(containsString("<option value=\"2.0\">2.0x</option>")))
-                .andExpect(content().string(containsString("准备播放")))
-                .andExpect(content().string(not(containsString("data-reader-action=\"stop\""))))
-                .andExpect(content().string(containsString("<h2>分享总结报告正文</h2>")))
-                .andExpect(content().string(containsString("<li>链接分享增长</li>")))
-                .andExpect(content().string(containsString("<strong>内容洞察</strong>")))
-                .andExpect(content().string(containsString("<a href=\"https://example.com/image\" target=\"_blank\" rel=\"noreferrer\">图片测试标题</a>")))
-                .andExpect(content().string(containsString("<a href=\"https://example.com/plain\" target=\"_blank\" rel=\"noreferrer\">https://example.com/plain</a>")))
-                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-
-        String styles = fetchVersionedReportAsset(reportPage, "<link rel=\"stylesheet\" href=\"(/share-summary/report\\.css\\?v=[0-9a-f]{12})\">", "text/css");
-        org.junit.jupiter.api.Assertions.assertTrue(styles.contains("--report-image-viewer-mobile-width"));
-        String script = fetchVersionedReportAsset(reportPage, "<script type=\"module\" src=\"(/share-summary/report\\.js\\?v=[0-9a-f]{12})\"></script>", "javascript");
-        for (String expected : List.of(
-                "--report-image-viewer-mobile-width",
-                "updateViewerLayout",
-                "setAudioStatus(\"正在播放\", true)",
-                "speechSynthesis",
-                "synth.getVoices()",
-                "linkpeek.shareSummary.readerVoice",
-                "function defaultRate()",
-                "return viewportWidth <= 520 ? 1.1 : 1.4;",
-                "setRate(defaultRate())",
-                "createUtterance"
-        )) {
-            org.junit.jupiter.api.Assertions.assertTrue(script.contains(expected), expected);
+        for (String removed : List.of("/api/admin/share-summary/image-config", "/api/admin/share-summary/audio-config")) {
+            mockMvc.perform(get(removed).cookie(cookie)).andExpect(status().isNotFound());
         }
-        org.junit.jupiter.api.Assertions.assertFalse(script.contains("requestFullscreen"));
-        org.junit.jupiter.api.Assertions.assertFalse(script.contains("screen.orientation"));
-    }
-
-    /**
-     * Finds a report asset URL in the page, fetches it, and checks that its {@code ?v=} is the content hash, so
-     * a deploy that changes the file also changes the URL the long-caching reverse proxy sees.
-     */
-    private String fetchVersionedReportAsset(String page, String tagPattern, String contentTypePart) throws Exception {
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(tagPattern).matcher(page);
-        org.junit.jupiter.api.Assertions.assertTrue(matcher.find(), tagPattern);
-        String url = matcher.group(1);
-        MvcResult asset = mockMvc.perform(get(url))
-                .andExpect(status().isOk())
-                // Module scripts need a JavaScript MIME type (text/ or application/javascript both qualify).
-                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, containsString(contentTypePart)))
-                .andReturn();
-        byte[] body = asset.getResponse().getContentAsByteArray();
-        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(body));
-        org.junit.jupiter.api.Assertions.assertEquals(url.substring(url.indexOf("?v=") + 3), hash.substring(0, 12));
-        return new String(body, StandardCharsets.UTF_8);
+        for (String removed : List.of("/share-summary/reports/token", "/share-summary/og-images/token.png",
+                "/share-summary/audios/token.mp3", "/share-summary/report.js")) {
+            mockMvc.perform(get(removed)).andExpect(status().isNotFound());
+        }
     }
 
     @Test
-    void adminShareSummaryAudioConfigSupportsMimoTtsWavOutput() throws Exception {
-        Cookie cookie = adminCookie();
-
-        mockMvc.perform(put("/api/admin/share-summary/audio-config")
-                        .cookie(cookie)
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"enabled":true,"autoGenerate":false,"providerType":"MIMO_TTS","baseUrl":"https://api.xiaomimimo.com","endpointPath":"/v1/chat/completions","apiKey":"sk-mimo","model":"mimo-v2.5-tts","voice":"苏打","speed":1.2,"pitch":0,"style":"请用孙悟空式的角色语气朗读，语气机灵、有气势、节奏明快，但保持内容清晰可懂。","outputFormat":"wav","requestTimeoutSeconds":120}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.providerType").value("MIMO_TTS"))
-                .andExpect(jsonPath("$.baseUrl").value("https://api.xiaomimimo.com"))
-                .andExpect(jsonPath("$.endpointPath").value("/v1/chat/completions"))
-                .andExpect(jsonPath("$.model").value("mimo-v2.5-tts"))
-                .andExpect(jsonPath("$.voice").value("苏打"))
-                .andExpect(jsonPath("$.style").value("孙悟空 活泼 凌厉 兴奋"))
-                .andExpect(jsonPath("$.outputFormat").value("wav"));
-
-        long now = System.currentTimeMillis();
-        testOpenAiCompatibleTextClient.generatedText.set("# 分享总结报告正文\n\n- 内容洞察稳定");
-        jdbcTemplate.update(
-                "INSERT INTO ai_provider (name, enabled, sort_order, base_url, api_kind, model, effort, api_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                "local", 1, 1, "https://api.openai.com/v1", "RESPONSES", "test-model", "low", "test-key", now
-        );
-        mockMvc.perform(put("/api/admin/share-summary/image-config")
-                        .cookie(cookie)
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"enabled":true,"autoGenerate":false,"providerType":"OPENAI_COMPATIBLE","baseUrl":"https://api.example.com","endpointPath":"/v1/images/generations","apiKey":"sk-image","model":"image-model","imageSize":"auto","quality":"auto","outputFormat":"png","stylePrompt":"科技感数据报告","requestTimeoutSeconds":300}
-                                """))
-                .andExpect(status().isOk());
-        mockMvc.perform(post("/api/admin/share-summary/tasks")
-                        .cookie(cookie)
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"name":"小米语音总结","enabled":false,"periodType":"MONTHLY","runTime":"09:00","prompt":"总结","maxLinks":5,"minLinks":1}
-                                """))
-                .andExpect(status().isOk());
-        Long taskId = jdbcTemplate.queryForObject("SELECT id FROM share_summary_task WHERE name = ?", Long.class, "小米语音总结");
-        ExpectedWindow window = currentMonthlyManualWindow();
-        insertStatsLink("mimo-audio-key", "https://example.com/mimo-audio", "小米语音测试标题", window.start() + 1_000L);
-        insertPreviewCreatedEvent("mimo-audio-key", "https://source.example.com/mimo-audio", window.start() + 1_000L, true, true);
-
-        mockMvc.perform(post("/api/admin/share-summary/tasks/{taskId}/run", taskId)
-                        .cookie(cookie))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("SUCCESS"));
-        Long runId = jdbcTemplate.queryForObject("SELECT id FROM share_summary_run WHERE task_id = ?", Long.class, taskId);
-
-        mockMvc.perform(post("/api/admin/share-summary/runs/{runId}/image", runId)
-                        .cookie(cookie))
-                .andExpect(status().isOk());
-        waitForImageSuccess(runId);
-        String publicToken = jdbcTemplate.queryForObject("SELECT public_token FROM share_summary_image WHERE run_id = ?", String.class, runId);
-
-        testOpenAiCompatibleAudioClient.bytes.set(testWavBytes());
-        mockMvc.perform(post("/api/admin/share-summary/runs/{runId}/audio", runId)
-                        .cookie(cookie))
-                .andExpect(status().isOk());
-        waitForAudioSuccess(runId);
-
-        org.junit.jupiter.api.Assertions.assertEquals("MIMO_TTS", testOpenAiCompatibleAudioClient.config.get().getProviderType());
-        org.junit.jupiter.api.Assertions.assertEquals("wav", testOpenAiCompatibleAudioClient.config.get().getOutputFormat());
-        mockMvc.perform(get("/api/admin/share-summary/runs/{runId}", runId)
-                        .cookie(cookie))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.audioUrl").value(containsString("/share-summary/audios/")))
-                .andExpect(jsonPath("$.audioUrl").value(containsString(".wav")));
-
-        mockMvc.perform(get("/share-summary/audios/{publicToken}.wav", publicToken))
-                .andExpect(status().isOk())
-                .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "audio/wav"));
-
-        mockMvc.perform(get("/share-summary/reports/{publicToken}", publicToken))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("audio/wav")));
-    }
-
-    @Test
-    void notificationAdminApisValidateTemplatesAndDeliverOnShareSummaryImageSuccess() throws Exception {
+    void notificationAdminApisValidateTemplatesAndDeliverOnShareSummaryPageReady() throws Exception {
         Cookie cookie = adminCookie();
 
         mockMvc.perform(get("/api/admin/notifications/events")
                         .cookie(cookie))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].eventType").value("SHARE_SUMMARY_IMAGE_SUCCESS"))
-                .andExpect(jsonPath("$[0].placeholders[?(@.name == 'image.ogPageUrl')]").exists());
+                .andExpect(jsonPath("$[0].eventType").value("SHARE_SUMMARY_PAGE_READY"))
+                .andExpect(jsonPath("$[0].label").value("分享页已生成"))
+                .andExpect(jsonPath("$[1].eventType").value("SHARE_SUMMARY_PAGE_FAILED"))
+                .andExpect(jsonPath("$[1].label").value("分享页生成失败"))
+                .andExpect(jsonPath("$[0].placeholders[?(@.name == 'page.url')]").exists())
+                .andExpect(jsonPath("$[0].placeholders[?(@.name == 'image.ogPageUrl')]").doesNotExist());
 
         mockMvc.perform(post("/api/admin/notifications/tasks/validate-template")
                         .cookie(cookie)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("""
-                                {"eventType":"SHARE_SUMMARY_IMAGE_SUCCESS","templateJson":"标题：{{image.ogTitle}}\\n链接：{{image.ogShareUrl}}"}
+                                {"eventType":"SHARE_SUMMARY_PAGE_READY","templateJson":"标题：{{page.title}}\\n链接：{{page.url}}"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.valid").value(true));
@@ -1840,7 +1548,7 @@ class PreviewControllerTest {
                         .cookie(cookie)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("""
-                                {"eventType":"SHARE_SUMMARY_IMAGE_SUCCESS","templateJson":"{\\"bad\\":\\"{{run.notExists}}\\"}"}
+                                {"eventType":"SHARE_SUMMARY_PAGE_READY","templateJson":"{\\"bad\\":\\"{{run.notExists}}\\"}"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.valid").value(false))
@@ -1861,7 +1569,7 @@ class PreviewControllerTest {
                         .cookie(cookie)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("""
-                                {"name":"Invalid","enabled":true,"url":"http://93.184.216.34/linkpeek","headersJson":{},"bodyTemplate":"{\\"title\\":\\"{{image.ogTitle}}\\"}","timeoutSeconds":10}
+                                {"name":"Invalid","enabled":true,"url":"http://93.184.216.34/linkpeek","headersJson":{},"bodyTemplate":"{\\"title\\":\\"{{page.title}}\\"}","timeoutSeconds":10}
                                 """))
                 .andExpect(status().isBadRequest());
         Long channelId = jdbcTemplate.queryForObject("SELECT id FROM notification_channel WHERE name = ?", Long.class, "Example");
@@ -1874,9 +1582,9 @@ class PreviewControllerTest {
                                 {
                                   "name":"分享图通知",
                                   "enabled":true,
-                                  "eventType":"SHARE_SUMMARY_IMAGE_SUCCESS",
+                                  "eventType":"SHARE_SUMMARY_PAGE_READY",
                                   "filters":{"periodTypes":["MONTHLY"],"triggerTypes":["MANUAL"]},
-                                  "templateJson":"{{run.taskName}} 已生成分享图：{{image.ogShareUrl}}，共 {{run.linkCount}} 条链接",
+                                  "templateJson":"{{run.taskName}} 分享页已生成：{{page.url}}，共 {{run.linkCount}} 条链接",
                                   "channelIds":[%d]
                                 }
                                 """.formatted(channelId)))
@@ -1905,60 +1613,6 @@ class PreviewControllerTest {
                 now
         );
         Long runId = jdbcTemplate.queryForObject("SELECT id FROM share_summary_run WHERE task_id = 44", Long.class);
-        jdbcTemplate.update(
-                """
-                        INSERT INTO share_summary_image (
-                            run_id,
-                            attempt_no,
-                            status,
-                            provider_type,
-                            model,
-                            image_size,
-                            output_format,
-                            quality,
-                            style_prompt_snapshot,
-                            prompt_snapshot,
-                            storage_key,
-                            public_token,
-                            image_url,
-                            og_image_url,
-                            og_page_url,
-                            og_title,
-                            og_description,
-                            raw_response_snapshot,
-                            error_message,
-                            duration_ms,
-                            created_at,
-                            started_at,
-                            finished_at
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                runId,
-                1,
-                "SUCCESS",
-                "OPENAI_COMPATIBLE",
-                "image-model",
-                "auto",
-                "png",
-                "auto",
-                "style",
-                "prompt",
-                "share-summary/images/1/1.png",
-                "token",
-                "https://preview.example.com/share-summary/og-images/token.png",
-                "https://preview.example.com/share-summary/og-images/token.png",
-                "https://preview.example.com/share-summary/reports/token",
-                "LinkPeek - 2026年5月月报",
-                "本报告汇总了链接分享与内容洞察。",
-                "{}",
-                null,
-                23L,
-                now,
-                now,
-                now
-        );
-        Long imageId = jdbcTemplate.queryForObject("SELECT id FROM share_summary_image WHERE run_id = ?", Long.class, runId);
         ShareSummaryRunRecord run = new ShareSummaryRunRecord();
         run.setId(runId);
         run.setTaskId(44L);
@@ -1976,38 +1630,27 @@ class PreviewControllerTest {
         run.setReport("报告正文");
         run.setStartedAt(now - 1_000L);
         run.setFinishedAt(now);
+        run.setShareTitle("LinkPeek - 2026年5月月报");
+        run.setPageId("page-token");
+        run.setPageUrl("https://parrotbox.example.com/p/page-token");
+        run.setPageStatus("READY");
+        run.setCoverStatus("READY");
+        run.setCoverUrl("https://parrotbox.example.com/p/page-token/cover.png?v=1");
+        run.setNarrationStatus("READY");
+        run.setPublishRequestedAt(now);
 
-        ShareSummaryImageRecord image = new ShareSummaryImageRecord();
-        image.setId(imageId);
-        image.setRunId(runId);
-        image.setAttemptNo(1);
-        image.setStatus("SUCCESS");
-        image.setProviderType("OPENAI_COMPATIBLE");
-        image.setModel("image-model");
-        image.setImageSize("auto");
-        image.setOutputFormat("png");
-        image.setQuality("auto");
-        image.setImageUrl("https://preview.example.com/share-summary/og-images/token.png");
-        image.setOgImageUrl("https://preview.example.com/share-summary/og-images/token.png");
-        image.setOgPageUrl("https://preview.example.com/share-summary/reports/token");
-        image.setOgTitle("LinkPeek - 2026年5月月报");
-        image.setOgDescription("本报告汇总了链接分享与内容洞察。");
-        image.setDurationMs(23L);
-        image.setCreatedAt(now);
-        image.setStartedAt(now);
-        image.setFinishedAt(now);
-
-        notificationService.publishShareSummaryImageSuccess(run, image);
-        waitForNotificationDelivery(imageId);
+        notificationService.publishShareSummaryPageReady(run, "", "");
+        String eventKey = "SHARE_SUMMARY_PAGE_READY:" + runId + ":" + now;
+        waitForNotificationDelivery(eventKey);
 
         mockMvc.perform(get("/api/admin/notifications/deliveries")
                         .cookie(cookie))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].eventType").value("SHARE_SUMMARY_IMAGE_SUCCESS"))
-                .andExpect(jsonPath("$.items[0].eventKey").value("SHARE_SUMMARY_IMAGE_SUCCESS:" + imageId))
+                .andExpect(jsonPath("$.items[0].eventType").value("SHARE_SUMMARY_PAGE_READY"))
+                .andExpect(jsonPath("$.items[0].eventKey").value(eventKey))
                 .andExpect(jsonPath("$.items[0].status").value("FAILED"))
-                .andExpect(jsonPath("$.items[0].requestBodySnapshot").value(containsString("https://preview.example.com/share-summary/reports/token")))
-                .andExpect(jsonPath("$.items[0].requestBodySnapshot").value(containsString("月报 已生成分享图")))
+                .andExpect(jsonPath("$.items[0].requestBodySnapshot").value(containsString("https://parrotbox.example.com/p/page-token")))
+                .andExpect(jsonPath("$.items[0].requestBodySnapshot").value(containsString("月报 分享页已生成")))
                 .andExpect(jsonPath("$.items[0].requestBodySnapshot").value(containsString("共 7 条链接")));
     }
 
@@ -2033,12 +1676,12 @@ class PreviewControllerTest {
         mockMvc.perform(post("/api/admin/ai-providers/1/test"))
                 .andExpect(status().isUnauthorized());
 
-        mockMvc.perform(post("/api/admin/share-summary/audio-config/test")
+        mockMvc.perform(post("/api/admin/share-summary/parrotbox-config/test")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isUnauthorized());
 
-        mockMvc.perform(get("/api/admin/share-summary/audio-config/test-audio.mp3"))
+        mockMvc.perform(post("/api/admin/share-summary/runs/1/publish"))
                 .andExpect(status().isUnauthorized());
 
         mockMvc.perform(get("/api/admin/logs"))
@@ -2475,40 +2118,7 @@ class PreviewControllerTest {
         org.junit.jupiter.api.Assertions.fail("Expected async warmup to store title: " + expectedTitle);
     }
 
-    private void waitForImageSuccess(long runId) throws InterruptedException {
-        long deadline = System.nanoTime() + 3_000_000_000L;
-        while (System.nanoTime() < deadline) {
-            List<String> statuses = jdbcTemplate.queryForList(
-                    "SELECT status FROM share_summary_image WHERE run_id = ? ORDER BY id DESC",
-                    String.class,
-                    runId
-            );
-            if (!statuses.isEmpty() && "SUCCESS".equals(statuses.get(0))) {
-                return;
-            }
-            Thread.sleep(25);
-        }
-        org.junit.jupiter.api.Assertions.fail("Expected share summary image generation to succeed.");
-    }
-
-    private void waitForAudioSuccess(long runId) throws InterruptedException {
-        long deadline = System.nanoTime() + 3_000_000_000L;
-        while (System.nanoTime() < deadline) {
-            List<String> statuses = jdbcTemplate.queryForList(
-                    "SELECT status FROM share_summary_audio WHERE run_id = ? ORDER BY id DESC",
-                    String.class,
-                    runId
-            );
-            if (!statuses.isEmpty() && "SUCCESS".equals(statuses.get(0))) {
-                return;
-            }
-            Thread.sleep(25);
-        }
-        org.junit.jupiter.api.Assertions.fail("Expected share summary audio generation to succeed.");
-    }
-
-    private void waitForNotificationDelivery(long imageId) throws InterruptedException {
-        String eventKey = "SHARE_SUMMARY_IMAGE_SUCCESS:" + imageId;
+    private void waitForNotificationDelivery(String eventKey) throws InterruptedException {
         long deadline = System.nanoTime() + 3_000_000_000L;
         while (System.nanoTime() < deadline) {
             Integer count = jdbcTemplate.queryForObject(
@@ -2667,18 +2277,6 @@ class PreviewControllerTest {
         @Primary
         TestOpenAiCompatibleTextClient testOpenAiCompatibleTextClient() {
             return new TestOpenAiCompatibleTextClient();
-        }
-
-        @Bean
-        @Primary
-        TestOpenAiCompatibleImageClient testOpenAiCompatibleImageClient() {
-            return new TestOpenAiCompatibleImageClient();
-        }
-
-        @Bean
-        @Primary
-        TestOpenAiCompatibleAudioClient testOpenAiCompatibleAudioClient() {
-            return new TestOpenAiCompatibleAudioClient();
         }
     }
 
@@ -2840,71 +2438,5 @@ class PreviewControllerTest {
             Files.writeString(targetPath, "thumb-data");
             return targetPath;
         }
-    }
-
-    static final class TestOpenAiCompatibleImageClient extends OpenAiCompatibleImageClient {
-        private final AtomicInteger requests = new AtomicInteger();
-        private final AtomicReference<String> prompt = new AtomicReference<>("");
-        private final AtomicReference<String> base64 = new AtomicReference<>(testPngBase64());
-
-        TestOpenAiCompatibleImageClient() {
-            super(null, null);
-        }
-
-        @Override
-        public ImageGenerationResult generate(io.github.shigella520.linkpeek.server.admin.model.ShareSummaryImageConfigRecord config, String prompt) {
-            requests.incrementAndGet();
-            this.prompt.set(prompt);
-            return new ImageGenerationResult(base64.get(), null, "{\"test\":true}", 23);
-        }
-
-        void reset() {
-            requests.set(0);
-            prompt.set("");
-            base64.set(testPngBase64());
-        }
-    }
-
-    static final class TestOpenAiCompatibleAudioClient extends OpenAiCompatibleAudioClient {
-        private final AtomicInteger requests = new AtomicInteger();
-        private final AtomicReference<io.github.shigella520.linkpeek.server.admin.model.ShareSummaryAudioConfigRecord> config = new AtomicReference<>();
-        private final AtomicReference<String> input = new AtomicReference<>("");
-        private final AtomicReference<byte[]> bytes = new AtomicReference<>(testMp3Bytes());
-
-        TestOpenAiCompatibleAudioClient() {
-            super(null, null);
-        }
-
-        @Override
-        public boolean supports(String providerType) {
-            return true;
-        }
-
-        @Override
-        public ShareSummaryAudioProvider.AudioGenerationResult generate(io.github.shigella520.linkpeek.server.admin.model.ShareSummaryAudioConfigRecord config, String input) {
-            requests.incrementAndGet();
-            this.config.set(config);
-            this.input.set(input);
-            return new ShareSummaryAudioProvider.AudioGenerationResult(bytes.get(), "{\"test\":true}", 19);
-        }
-
-        void reset() {
-            requests.set(0);
-            config.set(null);
-            input.set("");
-            bytes.set(testMp3Bytes());
-        }
-    }
-
-    private static byte[] testMp3Bytes() {
-        return new byte[]{'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0, 0};
-    }
-
-    private static byte[] testWavBytes() {
-        return new byte[]{'R', 'I', 'F', 'F', 36, 0, 0, 0, 'W', 'A', 'V', 'E'};
-    }
-
-    private static String testPngBase64() {
-        return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4XmP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==";
     }
 }
