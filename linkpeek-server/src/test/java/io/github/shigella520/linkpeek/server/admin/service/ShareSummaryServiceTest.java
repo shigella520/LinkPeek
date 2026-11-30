@@ -122,7 +122,7 @@ class ShareSummaryServiceTest {
     }
 
     @Test
-    void dueWindowsCatchUpFromLatestCompletedScheduledRunAndStopsAtSevenWindows() {
+    void missedWindowsOnlyGenerateTheMostRecentPeriod() {
         FakeShareSummaryMapper mapper = new FakeShareSummaryMapper();
         ShareSummaryRunRecord latest = new ShareSummaryRunRecord();
         latest.setWindowEnd(toMillis("2026-05-20T09:00"));
@@ -131,13 +131,38 @@ class ShareSummaryServiceTest {
 
         List<ShareSummaryService.Window> windows = service.dueWindows(task("DAILY", "09:00", null));
 
-        assertEquals(7, windows.size());
-        assertWindow(windows.get(0), "2026-05-21T00:00", "2026-05-21T09:00");
-        assertWindow(windows.get(6), "2026-05-27T00:00", "2026-05-27T09:00");
+        assertEquals(1, windows.size());
+        assertWindow(windows.get(0), "2026-05-30T00:00", "2026-05-30T09:00");
     }
 
     @Test
-    void previousDailyCatchUpContinuesAfterCompletedPreviousPeriodWindow() {
+    void reEnablingALongDisabledTaskDoesNotBackfillMonthsOfReports() {
+        FakeShareSummaryMapper mapper = new FakeShareSummaryMapper();
+        ShareSummaryRunRecord latest = new ShareSummaryRunRecord();
+        // Last daily report before the task was disabled for months (the 2026-11-30 incident).
+        latest.setWindowEnd(toMillis("2026-08-12T00:00"));
+        mapper.latestCompletedScheduledRun = latest;
+        ShareSummaryService service = service(mapper, "2026-11-30T03:46:00Z");
+
+        List<ShareSummaryService.Window> windows = service.dueWindows(previousTask("DAILY", "07:00", null));
+
+        assertEquals(1, windows.size());
+        assertWindow(windows.get(0), "2026-11-29T00:00", "2026-11-30T00:00");
+    }
+
+    @Test
+    void noWindowIsDueWhenTheLatestPeriodIsAlreadyDone() {
+        FakeShareSummaryMapper mapper = new FakeShareSummaryMapper();
+        ShareSummaryRunRecord latest = new ShareSummaryRunRecord();
+        latest.setWindowEnd(toMillis("2026-11-30T00:00"));
+        mapper.latestCompletedScheduledRun = latest;
+        ShareSummaryService service = service(mapper, "2026-11-30T03:46:00Z");
+
+        assertEquals(List.of(), service.dueWindows(previousTask("DAILY", "07:00", null)));
+    }
+
+    @Test
+    void previousDailyAfterADayOfDowntimeOnlyGeneratesYesterday() {
         FakeShareSummaryMapper mapper = new FakeShareSummaryMapper();
         ShareSummaryRunRecord latest = new ShareSummaryRunRecord();
         latest.setWindowEnd(toMillis("2026-05-20T00:00"));
@@ -146,9 +171,8 @@ class ShareSummaryServiceTest {
 
         List<ShareSummaryService.Window> windows = service.dueWindows(previousTask("DAILY", "09:00", null));
 
-        assertEquals(2, windows.size());
-        assertWindow(windows.get(0), "2026-05-20T00:00", "2026-05-21T00:00");
-        assertWindow(windows.get(1), "2026-05-21T00:00", "2026-05-22T00:00");
+        assertEquals(1, windows.size());
+        assertWindow(windows.get(0), "2026-05-21T00:00", "2026-05-22T00:00");
     }
 
     @Test

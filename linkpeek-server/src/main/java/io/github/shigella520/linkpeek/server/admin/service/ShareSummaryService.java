@@ -48,7 +48,6 @@ public class ShareSummaryService {
     private static final int MIN_MIN_LINKS = 1;
     private static final int MAX_MIN_LINKS = 2_000;
     private static final int MAX_SHARE_SUMMARY_REQUEST_TIMEOUT_SECONDS = 3_600;
-    private static final int CATCH_UP_LIMIT = 7;
     private static final long RUNNING_TIMEOUT_MILLIS = 30 * 60 * 1000L;
     private static final String DEFAULT_SUMMARY_INSTRUCTIONS = "请根据用户提供的分享总结提示词和链接分享列表，生成一份结构清晰、信息密度高的中文分享总结。";
     private static final String OPERATION_SHARE_SUMMARY = "SHARE_SUMMARY";
@@ -219,15 +218,21 @@ public class ShareSummaryService {
         LocalDateTime nextTrigger = latest == null
                 ? latestDueTrigger
                 : nextTriggerAfter(periodType, selectionMode, triggerFromWindowEnd(periodType, selectionMode, latest.getWindowEnd(), zone, runTime, task), runTime, task);
-        List<Window> windows = new ArrayList<>();
-        while (!nextTrigger.isAfter(latestDueTrigger)) {
-            windows.add(windowForTrigger(periodType, selectionMode, nextTrigger, zone));
-            if (windows.size() >= CATCH_UP_LIMIT) {
-                break;
-            }
-            nextTrigger = nextTriggerAfter(periodType, selectionMode, nextTrigger, runTime, task);
+        if (nextTrigger.isAfter(latestDueTrigger)) {
+            return List.of();
         }
-        return windows;
+        // Only the most recent missed period is generated. Older missed periods (after downtime, or when
+        // a task that was disabled for a long time is enabled again) are skipped: each generated report is
+        // published and pushed to chat channels, so backfilling would flood them with stale summaries.
+        if (nextTrigger.isBefore(latestDueTrigger)) {
+            log.info(
+                    "share_summary_missed_windows_skipped taskId={} skippedFromTrigger={} latestDueTrigger={}",
+                    task.getId(),
+                    nextTrigger,
+                    latestDueTrigger
+            );
+        }
+        return List.of(windowForTrigger(periodType, selectionMode, latestDueTrigger, zone));
     }
 
     private LocalDateTime latestDueTrigger(
