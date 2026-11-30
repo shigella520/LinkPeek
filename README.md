@@ -27,7 +27,7 @@
 
 - **卡片稳定好看**：为 Bilibili、V2EX、NGA、LINUX DO、GapHub 生成标准的 Open Graph 预览，标题、描述、封面一应俱全。
 - **AI 标题**：纯文字帖子可以按你设定的风格，由 AI 改写成一行更吸引人的标题。
-- **分享总结**：按天、周、月把大家分享过的链接汇总成一份 AI 报告，自动配图、生成朗读音频，再推送到群里。
+- **分享总结**：按天、周、月把大家分享过的链接汇总成一份 AI 报告，发布到 [ParrotBox](https://github.com/shigella520/ParrotBox) 生成带封面和朗读的分享页，再推送到群里。
 - **数据看板**：看谁分享了什么、打开了多少次、哪些链接最热门。
 - **随手可用**：Dashboard、Chrome 扩展、Raycast 脚本和 iOS 快捷指令都能一键生成分享链接。
 
@@ -39,7 +39,7 @@
 
 ![LinkPeek 在 iMessage 中的预览卡片](docs/preview-usage.png)
 
-![LinkPeek 分享总结配图](docs/report-image.png)
+![LinkPeek 分享总结封面](docs/report-image.png)
 
 ## 支持的平台
 
@@ -133,13 +133,18 @@ https://preview.example.com/preview?url=https%3A%2F%2Fwww.v2ex.com%2Ft%2F1206093
 
 ### 分享总结
 
-在后台“分享总结”里创建每日、每周或每月任务。到点后，LinkPeek 汇总这段时间大家分享过的链接，由 AI 写成一份报告。每份报告可以：
+在后台“分享总结”里创建每日、每周或每月任务。到点后，LinkPeek 汇总这段时间大家分享过的链接，由 AI 写成一份报告。
 
-- 自动生成一张 AI 分享图，并配一个公开的报告分享页，发到聊天里也是带封面的卡片；
-- 自动生成朗读音频，分享页上可以直接播放；
-- 通过 Webhook 推送出去，例如发到 BlueBubbles，让机器人自动发到群里。
+分享页、封面图和朗读音频由同一台 NAS 上的 ParrotBox 生成和托管：报告文字生成成功后，LinkPeek 调用 ParrotBox 的 HTTP API 创建分享页，再等待封面和朗读生成完成，记录分享链接和各项状态。发到聊天里是带封面的卡片，页面上可以直接收听朗读。
 
-报告可以重新生成，分享链接保持不变。
+- 在“分享总结 → 定时任务与配置 → ParrotBox 配置”里填写 ParrotBox 地址（局域网地址即可，例如 `http://192.168.31.75:8080`）和在 ParrotBox 后台创建的 API Key，可用“测试连接”检查。API Key 保存后不会再返回给浏览器，留空保存表示不修改。
+- 默认开启“报告生成成功后自动发布”；关闭后可在报告的“更多”菜单里手动“发布到 ParrotBox”。还可以填写封面风格，作为 ParrotBox 的 `image_style`。
+- 报告列表的“更多”菜单可以重新生成封面或朗读，分享链接不变，新文件生成前继续展示旧版本。
+- “整体重新生成”会按原统计窗口重写报告文字，并发布成一个新的分享页。ParrotBox 不能修改已发布页面的内容，所以分享链接会变化；原分享页保留在 ParrotBox，需要时到 ParrotBox 后台撤销或删除。
+- 删除报告时会顺带删除它当前的 ParrotBox 分享页；删除失败只记日志，不影响删除报告。
+- 发布结果通过 Webhook 推送出去，例如发到 BlueBubbles，让机器人自动发到群里。
+
+迁移到 ParrotBox 之前由 LinkPeek 自己生成的分享图、音频和 `/share-summary/...` 公开页面已不再提供；升级时这些历史记录会被删除，报告正文保留，需要分享时可重新发布。
 
 ### Webhook 通知
 
@@ -147,14 +152,15 @@ https://preview.example.com/preview?url=https%3A%2F%2Fwww.v2ex.com%2Ft%2F1206093
 
 | 事件 | 触发时机 |
 | --- | --- |
-| `SHARE_SUMMARY_IMAGE_SUCCESS` | 分享总结配图生成成功 |
-| `SHARE_SUMMARY_IMAGE_FAILED` | 分享总结配图生成失败 |
-| `SHARE_SUMMARY_AUDIO_FAILED` | 分享总结音频生成失败 |
+| `SHARE_SUMMARY_PAGE_READY` | 分享页已生成：发布到 ParrotBox 后封面已就绪（朗读成功、未生成或失败） |
+| `SHARE_SUMMARY_PAGE_FAILED` | 分享页生成失败：创建分享页失败、封面未生成、页面已撤销或等待超时 |
 | `AI_PROVIDER_REQUEST_FAILED` | AI 服务请求失败 |
 | `AI_PROVIDER_AUTO_DOWNGRADED` | AI 服务被自动降级 |
 | `DATA_CRAWL_REQUEST_FAILED` | 抓取原始页面失败 |
 
-请求支持自定义 Header 和 Body 模板（只能使用该事件提供的占位符）、HMAC-SHA256 签名，失败自动重试，最多 3 次，发送记录可在后台查看和重发。
+请求支持自定义 Header 和 Body 模板（只能使用该事件提供的占位符）、HMAC-SHA256 签名，失败自动重试，最多 3 次，发送记录可在后台查看和重发。分享页事件可以按分享总结任务、周期和触发方式过滤，模板里可以用 `{{page.url}}`、`{{page.title}}`、`{{page.coverUrl}}` 等占位符。
+
+升级后，原来订阅分享图、音频事件的通知任务会自动改为对应的分享页事件，模板里能对应上的占位符（例如 `{{image.ogShareUrl}}` → `{{page.url}}`）会自动替换；对应不上的（例如 `{{image.model}}`）保留原样，这样的任务需要在后台编辑模板后才能继续发送。
 
 为了安全，默认不允许向内网地址发送。如果要发给局域网里的 BlueBubbles 等服务，设置环境变量放行对应主机：
 
@@ -171,7 +177,7 @@ WEBHOOK_ALLOWED_PRIVATE_HOSTS: "192.168.31.11"
 - **提示词设置**：标题格式要求和各个风格的提示词。
 - **AI 服务配置**：AI 服务、模型、超时、排序、连通性测试和自动降级。
 - **平台配置**：Bilibili 的 AI 标题开关、LINUX DO 的 Cookie、NGA 的登录态。
-- **分享总结**：报告列表、定时任务、配图和朗读的服务配置。
+- **分享总结**：报告列表、定时任务和 ParrotBox 配置。
 - **通知管理**：通知渠道、通知任务、发送记录。
 - **服务日志和预览事件**：查看日志、清理缓存、查看和清理统计数据。
 
@@ -179,16 +185,16 @@ WEBHOOK_ALLOWED_PRIVATE_HOSTS: "192.168.31.11"
 
 ## 配置项
 
-部署相关的配置通过环境变量设置；提示词、AI 服务、平台 Cookie、分享总结和通知都在管理后台配置。
+部署相关的配置通过环境变量设置；提示词、AI 服务、平台 Cookie、分享总结（包括 ParrotBox 地址和 API Key）和通知都在管理后台配置。
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
-| `BASE_URL` | `http://localhost:8080` | 服务对外地址，分享链接和图片地址都用它 |
+| `BASE_URL` | `http://localhost:8080` | 服务对外地址，预览分享链接和封面地址都用它 |
 | `PORT` | `8080` | 监听端口 |
 | `TZ` | 系统时区 | 时区，影响统计和分享总结的日期 |
 | `STATS_ADMIN_PASSWORD` | 空 | 管理后台密码，设置后启用后台 |
 | `ADMIN_COOKIE_SECURE` | `auto` | 后台登录 Cookie 的 Secure 属性；`auto` 在 `BASE_URL` 为 https 时开启 |
-| `CACHE_DIR` | `/data/cache` | 缓存和分享资产目录 |
+| `CACHE_DIR` | `/data/cache` | 预览信息和封面的缓存目录 |
 | `STATS_DB_PATH` | `/data/stats/linkpeek.db` | SQLite 数据库路径 |
 | `CACHE_TTL_SECONDS` | `86400` | 预览信息和封面的缓存时间（秒） |
 | `CACHE_MAX_SIZE_GB` | `10` | 缓存空间上限 |
@@ -212,8 +218,8 @@ WEBHOOK_ALLOWED_PRIVATE_HOSTS: "192.168.31.11"
 
 - 通过公网 HTTPS 提供服务，聊天软件抓取预览的成功率更高。
 - 前面放一层 Nginx 等反向代理，负责 TLS、访问日志和基础限流。
-- 整个 `/data` 目录持久化，避免重建容器后缓存、数据库、分享图片、音频和日志丢失。
-- 管理后台、数据库、日志和 `/data` 目录按生产权限保护：里面有 Cookie、AI Key 和 Webhook 密钥。
+- 整个 `/data` 目录持久化，避免重建容器后缓存、数据库和日志丢失。从旧版本升级后，`/data/cache/share-summary/` 下的历史分享图和音频不再使用，可以手动删除。
+- 管理后台、数据库、日志和 `/data` 目录按生产权限保护：里面有 Cookie、AI Key、ParrotBox API Key 和 Webhook 密钥。
 
 ## 新增平台
 

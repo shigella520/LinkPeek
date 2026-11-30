@@ -21,9 +21,8 @@ client -> /preview?url=... -> server controller -> provider registry -> provider
 
 admin -> share summary task -> AI summary -> share_summary_run
                                       |
-                                      +-> image executor -> public OG image/report -> notification event
-                                      |
-                                      +-> audio executor -> public audio
+                                      +-> publish executor -> ParrotBox /api/v1/pages (create, long-poll)
+                                                               -> page/cover/narration on run -> notification event
 
 internal events -> notification service -> webhook delivery records -> external systems
 ```
@@ -37,7 +36,7 @@ internal events -> notification service -> webhook delivery records -> external 
 - `linkpeek-provider-nga`：NGA 帖子 URL 识别、登录态配置读取、页面抓取、GBK 解码和标题卡片生成。
 - `linkpeek-provider-v2ex`：V2EX 话题页解析、回复锚点归一化、AI 标题上下文补齐和标题卡片生成。
 - `linkpeek-provider-template`：新增 provider 的最小骨架示例。
-- `linkpeek-server`：HTTP 路由、运行配置、缓存、日志、SQLite、Dashboard、管理后台、AI 标题、分享总结、分享资产和通知投递。
+- `linkpeek-server`：HTTP 路由、运行配置、缓存、日志、SQLite、Dashboard、管理后台、AI 标题、分享总结、ParrotBox 发布和通知投递。
 
 ## 预览请求流程
 
@@ -77,37 +76,55 @@ internal events -> notification service -> webhook delivery records -> external 
 4. 按链接去重和频次排序，受 `max_links` 限制。
 5. 无标题或去重数量低于 `min_links` 时保存 `EMPTY`。
 6. 调用 AI Provider 生成报告，成功后保存 `SUCCESS`。
-7. 成功报告触发分享图和音频的自动生成检查。
+7. 成功报告发布 `ShareSummaryTextSucceededEvent`；ParrotBox 已配置且开启自动发布时进入发布流程。
 
-调度启动时还会把超时未完成的 RUNNING 总结、活跃图片任务和活跃音频任务标记为失败，避免重启后长时间悬挂。
+调度扫描还会把超过 30 分钟仍为 RUNNING 的总结标记为失败，避免重启后长时间悬挂。
 
-## 分享资产流程
+## ParrotBox 发布流程
 
-### AI 分享图
+分享页、封面和朗读由 ParrotBox 生成和托管，LinkPeek 只保存页面 ID、链接和状态（`share_summary_run` 的 `parrotbox_page_*`、`page_status`、`cover_*`、`narration_*`、`publish_*` 列）。实现在 `ShareSummaryPublishService`、`ParrotBoxClient` 和 `ParrotBoxConfigService`。
 
-- 配置表是单例 `share_summary_image_config`。
-- 当前 Provider 类型为 `OPENAI_COMPATIBLE`。
-- 生图任务先保存为 `PENDING`，再由单线程 executor 异步执行。
-- 上游结果支持 `data[0].b64_json` 和 `data[0].url`。
-- URL 图片下载会校验协议、host 和 IP，阻止回环、内网、link-local、multicast 等地址。
-- 图片会解码后裁剪/缩放到 `1200x630`，重新编码为 `png` 或 `jpg`。
-- 成功后生成公开图片 URL 和报告页 URL。
-- 成功触发 `SHARE_SUMMARY_IMAGE_SUCCESS`；失败触发 `SHARE_SUMMARY_IMAGE_FAILED`。
+- 配置保存在 `provider_config`（`provider_id = 'parrotbox'`）：`base_url`、`api_key`、`auto_publish`、`image_style`。API Key 只写不读，后台只返回 `apiKeyConfigured`；通用的平台配置接口不返回、也不能修改这些值。
+- 地址由管理员配置，允许局域网地址（不套用 Webhook 的内网限制）。专用 `parrotBoxHttpClient` 连接超时 10 秒、不跟随重定向；普通请求超时 30 秒，长轮询请求超时为等待时间加 30 秒。
+- 发布任务在有界线程池 `shareSummaryPublishExecutor`（2 线程，队列 64）中执行；队列满时本次发布直接记为失败。
+- 同一条报告同时只允许一个发布类操作（发布、重新生成封面/朗读、整体重新生成、删除），其余请求返回 409。
 
-### TTS 音频
+一次发布：
 
-- 配置表是单例 `share_summary_audio_config`。
-- 支持 OpenAI-compatible 音频接口和 MiMo TTS 适配逻辑。
-- 音频任务先保存为 `PENDING`，再由单线程 executor 异步执行。
-- 成功后保存音频文件并生成公开音频 URL。
-- 失败触发 `SHARE_SUMMARY_AUDIO_FAILED`。
+1. 记录 `page_status = PUBLISHING` 和 `publish_requested_at`。
+2. `POST /api/v1/pages`：`title` 为默认分享标题（`ShareSummaryReportTitles`），`subtitle` 为统计窗口和链接数，`markdown` 为报告正文，`source_name = LinkPeek`，可选 `image_style`，`wait_seconds = 0`。保存页面 ID、链接和资产状态。
+3. 反复 `GET /api/v1/pages/{id}?wait_seconds=150`，每次更新资产状态，直到 `ready` 或页面不再 active，最长等待 20 分钟（从请求时间算起）。网络错误、5xx、408、429 每 5 秒重试；其他 4xx（例如 404 页面已删除、401 Key 无效）直接失败。
+4. 按下面的规则落定状态，写入 `publish_settled_at` 和错误信息，并只触发一次通知。
+
+状态规则（`ShareSummaryPageStatus`）：
+
+| 状态 | 条件 |
+| --- | --- |
+| `NOT_PUBLISHED` | 没有发布过：未配置、关闭自动发布，或迁移前的历史报告 |
+| `PUBLISHING` | 正在创建页面，或封面/朗读仍在生成 |
+| `READY` | 封面已就绪，朗读已就绪或未生成（ParrotBox 未配置 TTS） |
+| `PARTIAL` | 页面可用但不完整：封面就绪而朗读失败/超时；或封面失败但仍有旧封面或朗读可用 |
+| `FAILED` | 创建失败、页面在 ParrotBox 上被撤销/过期/删除，或封面和朗读都不可用 |
+
+截止时仍在生成的资产按超时处理。状态为 `READY` 或封面就绪的 `PARTIAL` 时触发 `SHARE_SUMMARY_PAGE_READY`，其余触发 `SHARE_SUMMARY_PAGE_FAILED`。落定使用条件更新（`page_status = 'PUBLISHING' AND publish_requested_at = ?`），重复轮询或恢复不会重复通知。
+
+手动操作：
+
+- 发布到 ParrotBox：仅限文字成功且未发布或发布失败的报告；会创建新页面。
+- 重新生成封面/朗读：同步调用 `POST /api/v1/pages/{id}/regenerate`，成功后回到 PUBLISHING 并重新轮询；链接不变，新文件就绪前 ParrotBox 继续展示旧文件。ParrotBox 拒绝（例如页面已撤销）时返回 502 和原因，报告状态不变。
+- 整体重新生成：带 `Idempotency-Key`，同一个 Key 重复提交只返回当前状态。`regeneration_status = RUNNING` 期间按原统计窗口和当前任务提示词重写正文；成功后（`SUCCESS`）创建新页面并把报告指向它，旧页面保留在 ParrotBox。重写失败（`FAILED`）时正文和分享页都不变。
+- 删除报告：先尽力 `DELETE /api/v1/pages/{id}`，失败只记日志，本地记录照常删除。被整体重新生成替换掉的旧页面不会删除。
+
+启动恢复：应用就绪后，继续轮询仍为 PUBLISHING 且有页面 ID 的报告（截止时间仍按原请求时间计算）；没有页面 ID 的（创建请求是否到达 ParrotBox 未知）记为失败，需要重新发布；仍为 RUNNING 的整体重新生成记为失败。
+
+日志事件（不含 Key 和报告正文）：`share_summary_page_publish_queued`、`share_summary_page_created`、`share_summary_page_create_failed`、`share_summary_page_poll_failed`、`share_summary_page_settled`、`share_summary_page_regenerate_requested`、`share_summary_page_regenerate_failed`、`share_summary_page_replacing`、`share_summary_page_deleted`、`share_summary_page_delete_failed`、`share_summary_regeneration_requested`、`share_summary_regeneration_failed`、`share_summary_publish_rejected`、`share_summary_publish_resumed`、`parrotbox_config_saved`、`parrotbox_connection_test_failed`。
 
 ## 通知流程
 
 通知系统由事件 Schema、渠道、任务和发送记录组成。
 
 1. 内部事件产生后，通知服务查询启用且事件类型匹配的通知任务。
-2. 对 `SHARE_SUMMARY_IMAGE_SUCCESS` 任务，还会按分享总结任务 ID、周期类型、触发方式做过滤。
+2. 对 `SHARE_SUMMARY_PAGE_READY` 和 `SHARE_SUMMARY_PAGE_FAILED` 任务，还会按分享总结任务 ID、周期类型、触发方式做过滤。
 3. 服务端根据事件 Schema 校验并渲染任务模板。
 4. 渠道 Body 模板只支持 `message.body` 和 `message.bodyJson`。
 5. 每个启用渠道创建一条 `notification_delivery` 记录。
@@ -132,17 +149,14 @@ URL 校验会阻止内网和本机地址。自定义 Header 不允许覆盖 `Hos
 {CACHE_DIR}/meta/{previewKey}.json
 {CACHE_DIR}/thumb/{previewKey}.jpg
 {CACHE_DIR}/video/{previewKey}.mp4
-{CACHE_DIR}/share-summary/images/{run_id}/{image_id}.{ext}
-{CACHE_DIR}/share-summary/audios/{run_id}/{audio_id}.{ext}
-{CACHE_DIR}/share-summary/test-audio.{ext}
 ```
 
-元数据和缩略图使用 TTL 控制新鲜度；缓存淘汰采用基于最后修改时间的近似 LRU。分享总结图片和音频由对应服务管理，删除执行记录时会同步删除关联图片和音频记录及文件。
+元数据和缩略图使用 TTL 控制新鲜度；缓存淘汰采用基于最后修改时间的近似 LRU。分享总结的封面和朗读文件存放在 ParrotBox。旧版本留下的 `{CACHE_DIR}/share-summary/` 目录不再使用，也不会被自动清理，可以手动删除。
 
 ## 运行配置
 
 - 部署级配置来自环境变量，例如 `BASE_URL`、`CACHE_DIR`、`DOWNLOAD_TIMEOUT`、日志路径和预热线程数。
-- 后台运行配置写入 SQLite，包括 Prompt、论坛 Cookie、AI Provider、AI Provider 自动降级、分享总结任务、图片/TTS 配置和通知配置。
+- 后台运行配置写入 SQLite，包括 Prompt、论坛 Cookie、AI Provider、AI Provider 自动降级、分享总结任务、ParrotBox 配置和通知配置。
 - SQLite 默认使用 WAL、`synchronous=NORMAL`、5 秒 busy timeout，并关闭 foreign key enforcement。
 - 当前没有版本化 migration 工具，启动时执行 `stats-schema.sql`，再由 `StatisticsConfiguration` 做幂等列迁移和少量兼容性重建。
 

@@ -27,19 +27,21 @@
 
 | 事件 | 触发时机 |
 | --- | --- |
-| `SHARE_SUMMARY_IMAGE_SUCCESS` | 分享总结图片生成成功，并已写入公开图片 URL 和分享页 URL。 |
-| `SHARE_SUMMARY_IMAGE_FAILED` | 分享总结图片生成记录进入失败状态。 |
-| `SHARE_SUMMARY_AUDIO_FAILED` | 分享总结音频生成记录进入失败状态。 |
+| `SHARE_SUMMARY_PAGE_READY` | 分享页已生成：一次发布操作（自动发布、手动发布、重新生成封面/朗读、整体重新生成）在 ParrotBox 上落定，且封面已就绪；发布状态为 `READY`，或朗读失败/超时的 `PARTIAL`。 |
+| `SHARE_SUMMARY_PAGE_FAILED` | 分享页生成失败：一次发布操作落定但封面没有就绪，包括创建分享页失败、封面失败或未生成、页面在 ParrotBox 上已撤销/过期/删除、等待超过 20 分钟、发布队列已满、重启时页面尚未创建。 |
 | `AI_PROVIDER_REQUEST_FAILED` | AI Provider 请求失败，包括标题、总结等 AI 调用失败。 |
 | `AI_PROVIDER_AUTO_DOWNGRADED` | AI Provider 连续失败达到阈值并执行自动降级。 |
 | `DATA_CRAWL_REQUEST_FAILED` | 已匹配内容 provider 后，上游数据抓取失败并返回失败预览。 |
 
+每次发布操作最多触发一个分享页事件；`publishRequestedAt` 标识这次操作，重复轮询或重启恢复不会重复触发。
+
+已删除的旧事件 `SHARE_SUMMARY_IMAGE_SUCCESS`、`SHARE_SUMMARY_IMAGE_FAILED`、`SHARE_SUMMARY_AUDIO_FAILED`（LinkPeek 自己生成分享图和音频时使用）不再触发。升级时，订阅这些事件的通知任务会被迁移到新事件，见下文“从旧事件迁移”；旧的发送记录保留原事件类型，后台仍显示原来的中文名称，也可以重发。
+
 事件业务键示例：
 
 ```text
-SHARE_SUMMARY_IMAGE_SUCCESS:{imageId}
-SHARE_SUMMARY_IMAGE_FAILED:{imageId}
-SHARE_SUMMARY_AUDIO_FAILED:{audioId}
+SHARE_SUMMARY_PAGE_READY:{runId}:{publishRequestedAt}
+SHARE_SUMMARY_PAGE_FAILED:{runId}:{publishRequestedAt}
 AI_PROVIDER_REQUEST_FAILED:{providerId}:{occurredAt}
 AI_PROVIDER_AUTO_DOWNGRADED:{providerId}:{occurredAt}
 DATA_CRAWL_REQUEST_FAILED:{previewKey}:{occurredAt}
@@ -96,8 +98,8 @@ GET /api/admin/notifications/events/{eventType}/placeholders
 
 | 字段 | 说明 |
 | --- | --- |
-| `group` | 分组，例如 event、run、image、audio、provider、request、error、system。 |
-| `name` | 占位符变量名，例如 `image.ogPageUrl`。 |
+| `group` | 分组，例如 event、run、page、provider、request、error、system。 |
+| `name` | 占位符变量名，例如 `page.url`。 |
 | `type` | `string`、`number`、`boolean` 等。 |
 | `label` | 中文名称。 |
 | `description` | 字段说明。 |
@@ -115,9 +117,9 @@ GET /api/admin/notifications/events/{eventType}/placeholders
 | `system.baseUrl` | LinkPeek 对外基础 URL。 |
 | `system.appName` | 应用名称。 |
 
-## 分享总结图片事件字段
+## 分享页事件字段
 
-图片成功和失败事件会携带分享总结执行字段和图片字段。
+两个分享页事件都携带分享总结执行字段、分享页字段和错误字段。
 
 分享总结字段：
 
@@ -138,39 +140,73 @@ GET /api/admin/notifications/events/{eventType}/placeholders
 | `run.aiDurationMs` | 分享总结 AI 耗时。 |
 | `run.report` | 分享总结报告正文。 |
 
-图片字段：
+分享页字段：
 
 | 占位符 | 说明 |
 | --- | --- |
-| `image.id` | 图片记录 ID。 |
-| `image.runId` | 关联执行 ID。 |
-| `image.attemptNo` | 同一报告第几次生图。 |
-| `image.status` | 图片状态。 |
-| `image.providerType` | 生图 Provider 类型。 |
-| `image.model` | 生图模型。 |
-| `image.imageSize` | 上游尺寸配置。 |
-| `image.outputFormat` | 输出格式。 |
-| `image.quality` | 图片质量。 |
-| `image.imageUrl` | 图片 URL。 |
-| `image.ogImageUrl` | OG 图片 URL。 |
-| `image.ogPageUrl` | 公开分享页 URL。 |
-| `image.ogShareUrl` | 推荐转发 URL，当前等同于 `ogPageUrl`。 |
-| `image.ogTitle` | OG 标题。 |
-| `image.ogDescription` | OG 描述。 |
-| `image.durationMs` | 生图耗时。 |
-| `image.createdAt` / `image.startedAt` / `image.finishedAt` | 图片任务时间。 |
-| `image.errorMessage` | 失败事件中可用的图片错误信息。 |
+| `page.id` | ParrotBox 分享页 ID；创建失败时为空。 |
+| `page.url` | 分享页公开链接；创建失败时为空。 |
+| `page.title` | 分享页标题，例如 `LinkPeek - 2026年第22周周报`。 |
+| `page.status` | 发布状态：`READY`、`PARTIAL` 或 `FAILED`。 |
+| `page.coverUrl` | 封面图片链接；没有封面时为空。 |
+| `page.coverStatus` | 封面状态：`SKIPPED`、`PENDING`、`GENERATING`、`READY`、`FAILED`。 |
+| `page.narrationUrl` | 朗读音频链接；没有朗读时为空。 |
+| `page.narrationStatus` | 朗读状态，取值同上。 |
 
-失败事件还包含：
+错误字段：
 
 | 占位符 | 说明 |
 | --- | --- |
-| `error.type` | 错误类型。 |
-| `error.message` | 错误信息。 |
+| `error.type` | 错误类型，例如 `ParrotBoxHttpError`、`CoverFailed`、`CoverSkipped`、`NarrationFailed`、`PublishTimeout`、`PageRevoked`、`PublishInterrupted`，或异常类简单名称。`SHARE_SUMMARY_PAGE_READY` 完全成功时为空。 |
+| `error.message` | 错误信息，例如 `创建分享页失败：ParrotBox 返回 HTTP 500：...`、`朗读生成失败：...`。`SHARE_SUMMARY_PAGE_READY` 完全成功时为空。 |
+
+默认模板：
+
+```text
+SHARE_SUMMARY_PAGE_READY
+{{page.title}}
+
+任务：{{run.taskName}}
+范围：{{run.windowStartLabel}} 至 {{run.windowEndLabel}}
+链接：{{run.inputLinkCount}} 条
+
+分享页：{{page.url}}
+```
+
+```text
+SHARE_SUMMARY_PAGE_FAILED
+分享页生成失败
+
+任务：{{run.taskName}} (#{{run.taskId}})
+执行：#{{run.id}}
+范围：{{run.windowStartLabel}} 至 {{run.windowEndLabel}}
+
+状态：{{page.status}}（封面 {{page.coverStatus}} · 朗读 {{page.narrationStatus}}）
+分享页：{{page.url}}
+错误：{{error.type}} - {{error.message}}
+```
+
+### 从旧事件迁移
+
+启动时的幂等迁移会：
+
+- 把 `SHARE_SUMMARY_IMAGE_SUCCESS` 任务改为 `SHARE_SUMMARY_PAGE_READY`，把 `SHARE_SUMMARY_IMAGE_FAILED`、`SHARE_SUMMARY_AUDIO_FAILED` 任务改为 `SHARE_SUMMARY_PAGE_FAILED`，渠道和过滤条件不变。
+- 替换模板中有明确对应的占位符：
+
+| 旧占位符 | 新占位符 |
+| --- | --- |
+| `image.ogShareUrl`、`image.ogPageUrl` | `page.url` |
+| `image.ogTitle` | `page.title` |
+| `image.ogImageUrl`、`image.imageUrl` | `page.coverUrl` |
+| `image.status` | `page.coverStatus` |
+| `audio.audioUrl` | `page.narrationUrl` |
+| `audio.status` | `page.narrationStatus` |
+| `image.errorMessage`、`audio.errorMessage` | `error.message` |
+| `image.runId`、`audio.runId` | `run.id` |
+
+其他旧占位符（例如 `image.id`、`image.model`、`image.ogDescription`、`audio.voice`）没有对应字段，保留原样。含有这些占位符的任务渲染会失败，不会发送；在后台编辑模板（“校验模板”会列出不支持的占位符）后恢复。
 
 ## 其他事件字段
-
-音频失败事件包含 `run.*`、`audio.*` 和 `error.*`。
 
 AI Provider 请求失败事件包含：
 
@@ -296,7 +332,7 @@ DELETE /api/admin/notifications/tasks/{taskId}
 | `templateJson` | 消息正文模板。 |
 | `channelIds` | 关联渠道 ID 列表，至少一个。 |
 
-当前只有 `SHARE_SUMMARY_IMAGE_SUCCESS` 会使用分享总结过滤条件：
+`SHARE_SUMMARY_PAGE_READY` 和 `SHARE_SUMMARY_PAGE_FAILED` 使用分享总结过滤条件：
 
 ```json
 {
@@ -397,9 +433,9 @@ POST   /api/admin/notifications/deliveries/{deliveryId}/retry
 
 ## 异常和边界
 
-- 通知失败不影响原业务状态，例如图片成功或报告成功不会回滚。
+- 通知失败不影响原业务状态，例如分享页成功或报告成功不会回滚。
 - 单个渠道失败不影响同一任务的其他渠道发送。
-- 模板渲染失败时不发送 Webhook，发送记录标记为失败。
+- 模板渲染失败（例如含有不支持的占位符）时不发送 Webhook，也不创建发送记录，只记录 `notification_task_publish_failed` 日志。
 - 没有启用渠道时不创建发送记录，只记录跳过日志。
 - 删除通知任务不会删除历史发送记录。
 - 删除通知渠道前必须解除任务关联。
