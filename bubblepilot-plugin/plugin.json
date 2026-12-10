@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "bubblepilot-linkpeek",
+  "version": "0.1.0",
+  "description": "读取 LinkPeek 分享链接和 V2EX、NGA、LINUX DO、Bilibili、GapHub 帖子的正文与回帖，只读。"
+}

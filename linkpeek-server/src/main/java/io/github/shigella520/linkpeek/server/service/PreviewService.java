@@ -151,7 +151,11 @@ public class PreviewService {
         }
     }
 
-    private PreviewLoadResult loadBasePreview(ResolvedPreview resolvedPreview) {
+    /**
+     * Base (unstyled) metadata through the shared disk cache entry and per-key lock. No AI title and
+     * no statistics; callers that need either go through {@link #loadPreview}.
+     */
+    public PreviewLoadResult loadBasePreview(ResolvedPreview resolvedPreview) {
         Optional<PreviewMetadata> cached = cacheManager.getMetadata(resolvedPreview.previewKey());
         if (cached.isPresent()) {
             return new PreviewLoadResult(resolvedPreview, cached.get(), true);

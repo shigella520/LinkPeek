@@ -69,6 +69,29 @@ public class ProviderConfiguration {
         );
     }
 
+    /**
+     * Runs the upstream fetches of MCP {@code read_link_content} calls so the request thread can give up
+     * after {@code linkpeek.mcp.read-timeout}. A fetch that outlives the caller still finishes and fills
+     * the cache. Small and bounded: the cold-fetch rate limit keeps the queue short anyway.
+     */
+    @Bean(name = "linkContentExecutor", destroyMethod = "shutdownNow")
+    public ExecutorService linkContentExecutor() {
+        AtomicInteger threadIndex = new AtomicInteger();
+        return new ThreadPoolExecutor(
+                2,
+                2,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>(16),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "link-content-" + threadIndex.incrementAndGet());
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+    }
+
     @Bean(name = "notificationWebhookHttpClient")
     public HttpClient notificationWebhookHttpClient(LinkPeekProperties properties) {
         return HttpClient.newBuilder()

@@ -31,8 +31,10 @@ public class LinkPeekProperties {
             "facebookexternalhit",
             "Facebot",
             "Twitterbot",
-            "Applebot"
+            "Applebot",
+            "BubblePilot-LinkPreview"
     );
+    private Mcp mcp = new Mcp();
 
     public String getAdminCookieSecure() {
         return adminCookieSecure;
@@ -192,5 +194,44 @@ public class LinkPeekProperties {
 
     public void setCrawlerSignatures(List<String> crawlerSignatures) {
         this.crawlerSignatures = crawlerSignatures;
+    }
+
+    public Mcp getMcp() {
+        return mcp;
+    }
+
+    public void setMcp(Mcp mcp) {
+        this.mcp = mcp == null ? new Mcp() : mcp;
+    }
+
+    /** Read-only MCP endpoint for LAN callers such as BubblePilot. An empty token disables it. */
+    public static class Mcp {
+        private String token = "";
+        private int coldFetchPerMinute = 8;
+        private Duration readTimeout = Duration.ofSeconds(25);
+
+        public String getToken() {
+            return token;
+        }
+
+        public void setToken(String token) {
+            this.token = token == null ? "" : token.strip();
+        }
+
+        public int getColdFetchPerMinute() {
+            return coldFetchPerMinute;
+        }
+
+        public void setColdFetchPerMinute(int coldFetchPerMinute) {
+            this.coldFetchPerMinute = coldFetchPerMinute;
+        }
+
+        public Duration getReadTimeout() {
+            return readTimeout;
+        }
+
+        public void setReadTimeout(Duration readTimeout) {
+            this.readTimeout = readTimeout;
+        }
     }
 }

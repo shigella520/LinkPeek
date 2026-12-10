@@ -459,6 +459,26 @@ class PreviewControllerTest {
     }
 
     @Test
+    void bubblePilotLinkPreviewFetcherGetsOgHtmlInsteadOfRedirect() throws Exception {
+        mockMvc.perform(get("/preview")
+                        .param("url", "https://video.example.com/watch/abc")
+                        .header(HttpHeaders.USER_AGENT, "BubblePilot-LinkPreview/1.0"))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist(HttpHeaders.LOCATION))
+                .andExpect(content().contentTypeCompatibleWith(org.springframework.http.MediaType.TEXT_HTML))
+                .andExpect(content().string(containsString("og:title")))
+                .andExpect(content().string(containsString("/media/thumb/" + key().value() + ".jpg")));
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                1,
+                jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM stats_event WHERE event_type = 'PREVIEW_CREATED' AND client_type = 'CRAWLER'",
+                        Integer.class
+                )
+        );
+    }
+
+    @Test
     void duplicateCrawlerPreviewCreatedEventsAreSkippedWithinDedupeTtl() throws Exception {
         mockMvc.perform(get("/preview")
                         .param("url", "https://video.example.com/watch/abc")

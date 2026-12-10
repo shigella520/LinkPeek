@@ -60,3 +60,8 @@ linkpeek:
     - Facebot
     - Twitterbot
     - Applebot
+    - BubblePilot-LinkPreview
+  mcp:
+    token: ${LINKPEEK_MCP_TOKEN:}
+    cold-fetch-per-minute: ${LINKPEEK_MCP_COLD_FETCH_PER_MINUTE:8}
+    read-timeout: ${LINKPEEK_MCP_READ_TIMEOUT:25s}

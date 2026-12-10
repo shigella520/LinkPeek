@@ -25,6 +25,10 @@ admin -> share summary task -> AI summary -> share_summary_run
                                                                -> page/cover/narration on run -> notification event
 
 internal events -> notification service -> webhook delivery records -> external systems
+
+LAN MCP client -> POST /mcp (guards) -> LinkContentService -> provider registry -> provider resolve + enrichForAiTitle
+                                              |
+                                              -> disk cache (base preview key + derived content key)
 ```
 
 ## 模块边界
@@ -36,7 +40,8 @@ internal events -> notification service -> webhook delivery records -> external 
 - `linkpeek-provider-nga`：NGA 帖子 URL 识别、登录态配置读取、页面抓取、GBK 解码和标题卡片生成。
 - `linkpeek-provider-v2ex`：V2EX 话题页解析、回复锚点归一化、AI 标题上下文补齐和标题卡片生成。
 - `linkpeek-provider-template`：新增 provider 的最小骨架示例。
-- `linkpeek-server`：HTTP 路由、运行配置、缓存、日志、SQLite、Dashboard、管理后台、AI 标题、分享总结、ParrotBox 发布和通知投递。
+- `linkpeek-server`：HTTP 路由、运行配置、缓存、日志、SQLite、Dashboard、管理后台、AI 标题、分享总结、ParrotBox 发布、通知投递和只读 MCP 接口。
+- `bubblepilot-plugin`（仓库根目录）：BubblePilot 插件包，`plugin.json` 的版本与 `/mcp` 的 `serverInfo.version` 保持一致（`McpControllerTest` 校验）。
 
 ## 预览请求流程
 
@@ -54,6 +59,35 @@ internal events -> notification service -> webhook delivery records -> external 
 8. 普通浏览器请求记录打开事件并 302 跳转原始链接，不同步生成 AI 标题。
 9. 普通浏览器请求如果发现元数据未缓存，会投递有界异步预热任务。
 10. 缩略图和视频请求走 `/media/thumb/{previewKey}.jpg`、`/media/video/{previewKey}.mp4`，由缓存和 provider 下载能力处理。
+
+爬虫判定按 `linkpeek.crawler-signatures` 对 User-Agent 做不区分大小写的包含匹配，默认包括 `facebookexternalhit`、`Facebot`、`Twitterbot`、`Applebot` 和 BubblePilot 的 `BubblePilot-LinkPreview`。
+
+## MCP 读取流程
+
+`/mcp` 由 `McpController`（协议）、`McpTools`（工具定义）和 `LinkContentService`（读取）实现，只有一个只读工具 `read_link_content`。无状态 Streamable HTTP：每个 POST 是一条 JSON-RPC 消息或一批，支持 `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`，协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`（未知版本回落到 `2025-06-18`）。GET、DELETE 返回 405（`Allow: POST`）。
+
+请求检查顺序：
+
+1. 未配置 `linkpeek.mcp.token`（`LINKPEEK_MCP_TOKEN`）：404。
+2. 带 `X-Forwarded-For`、`X-Real-IP` 或 `Forwarded`：404。公网域名经 Cloudflare、Nginx Proxy Manager、frp 转发，一定带这些头；BubblePilot 在局域网直连，不带。这一步在校验 Token 之前，公网无法试探 Token。
+3. 带 `Origin`：403。
+4. `Authorization: Bearer <token>` 不匹配：401。比较两边的 SHA-256 摘要，用 `MessageDigest.isEqual`。
+
+读取流程：
+
+1. LinkPeek 分享链接（主机名等于 `linkpeek.base-url` 的主机名，路径为 base-url 路径加 `/preview`，带 `url` 参数）解包为里面的原始链接，其余参数忽略；其他链接原样使用。非 http(s) 或格式错误为 `INVALID_URL`。
+2. 与 `/preview` 相同的 `PreviewService.prepare` 选择 provider 并规范化；没有 provider 为 `UNSUPPORTED_URL`。
+3. 读取缓存键 `contentKey = sha256(previewKey + "\nlinkpeek-content=enriched-v1")`，命中直接返回（`cacheHit: true`），不限流。
+4. 未命中时先从滑动一分钟窗口限流器取一个配额（`linkpeek.mcp.cold-fetch-per-minute`，默认 8，`0` 不限），不足为 `RATE_LIMITED`，不抓取。
+5. 在有界线程池 `linkContentExecutor`（2 线程，队列 16，队列满按 `RATE_LIMITED`）中：持 `contentKey` 的锁再查一次缓存；调用 `PreviewService.loadBasePreview` 取基础元数据（与预览共用缓存和锁，不触发 AI 标题和统计）；总是调用 provider 的 `enrichForAiTitle`；结果写入 `contentKey`，不改动基础预览的缓存条目。
+6. 请求线程最多等待 `linkpeek.mcp.read-timeout`（默认 25 秒，低于 BubblePilot 默认的 30 秒工具超时），超时返回 `UPSTREAM_FETCH_FAILED`，抓取任务不取消，完成后照常写缓存。provider 抛错同样为 `UPSTREAM_FETCH_FAILED`，返回内容只有固定文案。
+7. `rawContent` 按 Unicode 码点截断到 `maxChars`。
+
+总是补齐的原因：V2EX 和 LINUX DO 的基础 `rawContent` 已有主楼，回帖只在 `enrichForAiTitle` 中抓取；Bilibili 只在 `rawContent` 为空时用标题和简介补齐；NGA、GapHub 在基础解析时已包含页面上的回帖，不覆盖该方法。
+
+各 provider 的上游请求都使用 `DOWNLOAD_TIMEOUT`（默认 120 秒）作为连接超时和单次请求超时，LINUX DO 的 curl 兜底也用同一个值；一次冷读取最多包含基础抓取和补齐抓取两次请求，所以需要上面的整体等待上限。Bilibili `b23.tv` 短链在规范化时就要请求一次，这一步不受限流和整体等待上限约束。
+
+MCP 读取不写 `stats_event`、`stats_link`，不调用 `AiTitleService`，不发布抓取失败通知，也不影响分享总结。日志事件（不含正文和 Token）：`mcp_tool_called`、`mcp_tool_failed`、`mcp_request_rejected`、`link_content_fetch_failed`、`link_content_timeout`、`link_content_prepare_failed`。
 
 ## AI 标题流程
 
@@ -147,6 +181,7 @@ URL 校验会阻止内网和本机地址。自定义 Header 不允许覆盖 `Hos
 
 ```text
 {CACHE_DIR}/meta/{previewKey}.json
+{CACHE_DIR}/meta/{contentKey}.json      # MCP 读取的补齐元数据，contentKey 由 previewKey 派生
 {CACHE_DIR}/thumb/{previewKey}.jpg
 {CACHE_DIR}/video/{previewKey}.mp4
 ```

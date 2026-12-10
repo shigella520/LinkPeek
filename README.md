@@ -28,6 +28,7 @@
 - **卡片稳定好看**：为 Bilibili、V2EX、NGA、LINUX DO、GapHub 生成标准的 Open Graph 预览，标题、描述、封面一应俱全。
 - **AI 标题**：纯文字帖子可以按你设定的风格，由 AI 改写成一行更吸引人的标题。
 - **分享总结**：按天、周、月把大家分享过的链接汇总成一份 AI 报告，发布到 [ParrotBox](https://github.com/shigella520/ParrotBox) 生成带封面和朗读的分享页，再推送到群里。
+- **给 AI 读帖子**：提供只读的 MCP 工具，[BubblePilot](https://github.com/shigella520/BubblePilot) 这类 AI 应用可以直接读取支持平台的帖子正文和回帖。
 - **数据看板**：看谁分享了什么、打开了多少次、哪些链接最热门。
 - **随手可用**：Dashboard、Chrome 扩展、Raycast 脚本和 iOS 快捷指令都能一键生成分享链接。
 
@@ -118,6 +119,7 @@ https://preview.example.com/preview?url=https%3A%2F%2Fwww.v2ex.com%2Ft%2F1206093
 | `/api/preview/support?url=...` | 判断链接是否支持预览 |
 | `/api/preview/styles` | 查询可用的风格 |
 | `/api/health` | 健康检查 |
+| `/mcp` | 只读 MCP 接口，仅限局域网调用，需要设置 `LINKPEEK_MCP_TOKEN` |
 | `/doc.html` | 接口文档 |
 
 ## 功能说明
@@ -170,6 +172,31 @@ WEBHOOK_ALLOWED_PRIVATE_HOSTS: "192.168.31.11"
 
 多个主机用逗号分隔，填 IP 或域名，不含协议、端口和路径，不支持通配符或网段。修改后需要重建容器。
 
+### 读取帖子正文（MCP）
+
+设置 `LINKPEEK_MCP_TOKEN` 后，LinkPeek 在 `POST /mcp` 提供一个只读的 MCP 工具 `read_link_content`（Streamable HTTP，无状态，直接返回 JSON），让 AI 应用读取帖子的标题、简介、正文和回帖。
+
+- 参数 `url` 可以是 LinkPeek 分享链接（`/preview?url=...`，主机名与 `BASE_URL` 相同时取出里面的原始链接，忽略 `style` 等参数），也可以是 V2EX、NGA、LINUX DO、Bilibili、GapHub 的原始链接；`maxChars`（500–12000，默认 6000）限制返回的正文长度，超出时 `truncated` 为 true。
+- 正文 `rawContent` 分为“原标题”“正文”“回帖”几段，每个平台最多约 12000 字。V2EX、LINUX DO 的回帖是额外抓取的，所以读取结果和分享卡片分开缓存，缓存时间同 `CACHE_TTL_SECONDS`；后台“预览事件”里清理某条链接的缓存时一并清理。
+- 读取不会写入统计、不会生成 AI 标题，也不会出现在分享总结里。
+- 需要访问原网站的读取（缓存未命中）每分钟最多 `LINKPEEK_MCP_COLD_FETCH_PER_MINUTE` 次（默认 8），超出返回 `RATE_LIMITED`；缓存命中的读取不受限制。单次读取最多等待 `LINKPEEK_MCP_READ_TIMEOUT`（默认 25 秒），超时返回 `UPSTREAM_FETCH_FAILED`，后台的抓取会继续完成并写入缓存。
+- 错误以工具错误返回（`isError: true`），包含 `code`、`message` 和给模型的 `guidance`：`INVALID_URL`、`UNSUPPORTED_URL`（建议改用通用网页抓取工具）、`RATE_LIMITED`、`UPSTREAM_FETCH_FAILED`（不要盲目重试），参数不符合定义时为 `INVALID_ARGUMENT`。返回内容不含堆栈、Cookie 或内部地址。
+- 鉴权使用 `Authorization: Bearer <LINKPEEK_MCP_TOKEN>`，不对返回 401；不设置这个变量时 `/mcp` 不存在（404）。
+- `/mcp` 只给局域网用：公网请求经过反向代理时一定带有 `X-Forwarded-For`、`X-Real-IP` 或 `Forwarded`，带这些请求头的请求一律按不存在处理（404），在检查 Token 之前就拒绝；带 `Origin` 的浏览器请求返回 403。反向代理请保留这些请求头。
+
+BubblePilot 抓取链接预览时使用的 `BubblePilot-LinkPreview` 也算作聊天软件抓取器，会拿到预览卡片而不是 302 跳转。
+
+### 接入 BubblePilot
+
+`bubblepilot-plugin/` 是现成的 BubblePilot 插件包，包含 MCP 连接配置和一份技能说明（什么时候用 LinkPeek 读帖子、失败时怎么办、如何区分楼主和回帖）。BubblePilot 不需要改代码。
+
+1. 生成一个足够长的随机字符串（例如 `openssl rand -hex 32`），设置为 LinkPeek 的 `LINKPEEK_MCP_TOKEN`，重建容器。
+2. 在 BubblePilot 插件管理里从 Git 导入本仓库的 `bubblepilot-plugin` 目录。
+3. 连接地址默认是 `http://192.168.31.72:51593/mcp`，按实际的局域网地址修改；认证选 Bearer、填入同一个 Token，并打开“允许内网地址”。不要填公网域名，经过反向代理的请求会被拒绝。
+4. 批准工具，在工作流的 AI 节点里勾选这个插件并发布。
+
+其他支持 Streamable HTTP 的 MCP 客户端也可以在局域网内用同样的地址和 Token 接入。
+
 ### 管理后台
 
 访问 `/admin/login`，用 `STATS_ADMIN_PASSWORD` 登录（不设置这个变量时后台关闭）。后台包括：
@@ -204,6 +231,9 @@ WEBHOOK_ALLOWED_PRIVATE_HOSTS: "192.168.31.11"
 | `PREVIEW_WARMUP_THREADS` | `2` | 提前抓取的线程数 |
 | `PREVIEW_WARMUP_QUEUE_CAPACITY` | `64` | 提前抓取的队列上限 |
 | `WEBHOOK_ALLOWED_PRIVATE_HOSTS` | 空 | 允许 Webhook 访问的内网主机，逗号分隔 |
+| `LINKPEEK_MCP_TOKEN` | 空 | `/mcp` 的 Bearer Token，设置后启用只读 MCP 接口 |
+| `LINKPEEK_MCP_COLD_FETCH_PER_MINUTE` | `8` | MCP 读取每分钟最多访问原网站的次数，`0` 表示不限制 |
+| `LINKPEEK_MCP_READ_TIMEOUT` | `25s` | MCP 单次读取最长等待时间 |
 | `WEB_ICON_PATH` | 空 | 自定义网页图标文件路径 |
 | `LOG_LEVEL` | `INFO` | 日志级别 |
 | `LOG_FILE_PATH` | `/data/logs/linkpeek.log` | 日志文件路径，后台日志页也读取它 |
@@ -220,6 +250,7 @@ WEBHOOK_ALLOWED_PRIVATE_HOSTS: "192.168.31.11"
 - 前面放一层 Nginx 等反向代理，负责 TLS、访问日志和基础限流。
 - 整个 `/data` 目录持久化，避免重建容器后缓存、数据库和日志丢失。从旧版本升级后，`/data/cache/share-summary/` 下的历史分享图和音频不再使用，可以手动删除。
 - 管理后台、数据库、日志和 `/data` 目录按生产权限保护：里面有 Cookie、AI Key、ParrotBox API Key 和 Webhook 密钥。
+- `/mcp` 只在局域网内直连使用；反向代理需要带上 `X-Forwarded-For` 或 `X-Real-IP`，这样经公网过来的请求会被拒绝。
 
 ## 新增平台
 
@@ -247,8 +278,9 @@ WEBHOOK_ALLOWED_PRIVATE_HOSTS: "192.168.31.11"
 | `linkpeek-core` | 核心模型、网址规范化和平台扩展接口 |
 | `linkpeek-provider-*` | 各平台的网址识别、解析和封面下载 |
 | `linkpeek-provider-template` | 新增平台的模板 |
-| `linkpeek-server` | Spring Boot 服务：预览、缓存、统计、Dashboard、管理后台、AI 标题、分享总结和通知 |
+| `linkpeek-server` | Spring Boot 服务：预览、缓存、统计、Dashboard、管理后台、AI 标题、分享总结、通知和 MCP 接口 |
 | `extensions/linkpeek-chrome` | Chrome 扩展 |
+| `bubblepilot-plugin` | BubblePilot 插件包 |
 
 更多文档：
 
