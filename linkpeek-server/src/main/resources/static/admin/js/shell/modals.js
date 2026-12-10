@@ -4,10 +4,7 @@ import {closeAiModal} from "../features/ai-providers.js";
 import {closeNotificationChannelModal} from "../features/notifications/channels.js";
 import {closeNotificationTaskModal} from "../features/notifications/tasks.js";
 import {closePromptModal} from "../features/prompts.js";
-import {
-    closeShareSummaryAudioConfigModal,
-    closeShareSummaryImageConfigModal,
-} from "../features/share-summary/asset-config.js";
+import {closeParrotBoxConfigModal} from "../features/share-summary/parrotbox-config.js";
 import {closeShareSummaryImageViewer, closeShareSummaryRunModal} from "../features/share-summary/run-detail.js";
 import {closeShareSummaryTaskModal} from "../features/share-summary/tasks.js";
 
@@ -40,12 +37,8 @@ export function bindModalClose() {
                 closeShareSummaryTaskModal();
                 return;
             }
-            if (node.dataset.closeModal === "share-summary-image-config") {
-                closeShareSummaryImageConfigModal();
-                return;
-            }
-            if (node.dataset.closeModal === "share-summary-audio-config") {
-                closeShareSummaryAudioConfigModal();
+            if (node.dataset.closeModal === "share-summary-parrotbox-config") {
+                closeParrotBoxConfigModal();
                 return;
             }
             if (node.dataset.closeModal === "share-summary-run") {
@@ -81,12 +74,8 @@ export function bindModalClose() {
             closeShareSummaryTaskModal();
             return;
         }
-        if (!document.getElementById("share-summary-image-config-modal").hidden) {
-            closeShareSummaryImageConfigModal();
-            return;
-        }
-        if (!document.getElementById("share-summary-audio-config-modal").hidden) {
-            closeShareSummaryAudioConfigModal();
+        if (!document.getElementById("share-summary-parrotbox-config-modal").hidden) {
+            closeParrotBoxConfigModal();
             return;
         }
         if (!document.getElementById("share-summary-run-modal").hidden) {

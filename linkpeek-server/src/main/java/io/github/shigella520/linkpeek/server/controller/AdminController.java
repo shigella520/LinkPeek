@@ -7,6 +7,7 @@ import io.github.shigella520.linkpeek.server.admin.persistence.AiProviderMapper;
 import io.github.shigella520.linkpeek.server.admin.service.AdminAuthService;
 import io.github.shigella520.linkpeek.server.admin.service.AdminPreviewEventService;
 import io.github.shigella520.linkpeek.server.admin.service.AiTitleConfigService;
+import io.github.shigella520.linkpeek.server.admin.service.ParrotBoxConfigService;
 import io.github.shigella520.linkpeek.server.admin.service.ProviderConfigService;
 import io.github.shigella520.linkpeek.server.admin.service.ServiceLogService;
 import io.github.shigella520.linkpeek.server.ai.AiApiKind;
@@ -226,6 +227,9 @@ public class AdminController {
         adminAuthService.requireAuthenticated(request);
         if (configRequest == null || configRequest.values() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Provider config values are required.");
+        }
+        if (ParrotBoxConfigService.PROVIDER_ID.equalsIgnoreCase(providerId == null ? "" : providerId.strip())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ParrotBox settings are saved through the share summary ParrotBox config.");
         }
         providerConfigService.saveProviderConfigs(providerId, configRequest.values());
         return new ProviderConfigResponse(providerConfigService.allProviderConfigs());

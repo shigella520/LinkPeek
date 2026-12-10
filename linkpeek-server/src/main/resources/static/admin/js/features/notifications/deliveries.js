@@ -126,8 +126,11 @@ function notificationEventLabel(eventType) {
     return schema?.label || notificationEventTypeFallbackLabel(eventType);
 }
 
-function notificationEventTypeFallbackLabel(eventType) {
+// Also labels deliveries of events that no longer exist (image/audio events before ParrotBox).
+export function notificationEventTypeFallbackLabel(eventType) {
     return {
+        SHARE_SUMMARY_PAGE_READY: "分享页已生成",
+        SHARE_SUMMARY_PAGE_FAILED: "分享页生成失败",
         SHARE_SUMMARY_IMAGE_SUCCESS: "分享总结图片生成成功",
         SHARE_SUMMARY_IMAGE_FAILED: "分享总结图片生成失败",
         SHARE_SUMMARY_AUDIO_FAILED: "分享总结音频生成失败",
@@ -137,8 +140,11 @@ function notificationEventTypeFallbackLabel(eventType) {
     }[eventType] || eventType;
 }
 
-function notificationEventTargetLabel(eventType, eventKey) {
+export function notificationEventTargetLabel(eventType, eventKey) {
     const targetId = eventKeyTargetId(eventType, eventKey);
+    if ((eventType === "SHARE_SUMMARY_PAGE_READY" || eventType === "SHARE_SUMMARY_PAGE_FAILED") && targetId) {
+        return `分享总结记录 #${targetId.split(":")[0]}`;
+    }
     if (eventType === "SHARE_SUMMARY_IMAGE_SUCCESS" && targetId) {
         return `分享图记录 #${targetId}`;
     }

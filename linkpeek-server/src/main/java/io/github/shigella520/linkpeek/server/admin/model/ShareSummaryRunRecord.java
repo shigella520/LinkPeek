@@ -1,17 +1,6 @@
 package io.github.shigella520.linkpeek.server.admin.model;
 
 public class ShareSummaryRunRecord {
-    private Long publishedRunId;
-    private String regenerationStatus;
-    private Long regenerationRunId;
-
-    public Long getPublishedRunId() { return publishedRunId; }
-    public void setPublishedRunId(Long value) { publishedRunId = value; }
-    public String getRegenerationStatus() { return regenerationStatus; }
-    public void setRegenerationStatus(String value) { regenerationStatus = value; }
-    public Long getRegenerationRunId() { return regenerationRunId; }
-    public void setRegenerationRunId(Long value) { regenerationRunId = value; }
-
     private Long id;
     private long taskId;
     private String taskName;
@@ -42,18 +31,24 @@ public class ShareSummaryRunRecord {
     private String errorMessage;
     private long startedAt;
     private Long finishedAt;
-    private String imageStatus;
-    private String latestImageUrl;
-    private String ogImageUrl;
-    private String ogPageUrl;
-    private String ogShareUrl;
-    private String ogTitle;
-    private String ogDescription;
-    private String imageErrorMessage;
-    private String audioStatus;
-    private String audioUrl;
-    private long audioPlayCount;
-    private String audioErrorMessage;
+    // ParrotBox share page, see ShareSummaryPageStatus. Asset statuses mirror ParrotBox in upper case
+    // (SKIPPED, PENDING, GENERATING, READY, FAILED).
+    private String pageId;
+    private String pageUrl;
+    private String pageStatus;
+    private String coverStatus;
+    private String coverUrl;
+    private String narrationStatus;
+    private String narrationUrl;
+    private String publishError;
+    private Long publishRequestedAt;
+    private Long publishSettledAt;
+    // "整体重新生成": RUNNING, SUCCESS or FAILED; null when never requested.
+    private String regenerationStatus;
+    private String regenerationError;
+    private String regenerationRequestKey;
+    // Not persisted: default share title (ShareSummaryReportTitles) for display and publishing.
+    private String shareTitle;
 
     public Long getId() {
         return id;
@@ -199,99 +194,116 @@ public class ShareSummaryRunRecord {
         this.finishedAt = finishedAt;
     }
 
-    public String getImageStatus() {
-        return imageStatus;
+    public String getPageId() {
+        return pageId;
     }
 
-    public void setImageStatus(String imageStatus) {
-        this.imageStatus = imageStatus;
+    public void setPageId(String pageId) {
+        this.pageId = pageId;
     }
 
-    public String getLatestImageUrl() {
-        return latestImageUrl;
+    public String getPageUrl() {
+        return pageUrl;
     }
 
-    public void setLatestImageUrl(String latestImageUrl) {
-        this.latestImageUrl = latestImageUrl;
+    public void setPageUrl(String pageUrl) {
+        this.pageUrl = pageUrl;
     }
 
-    public String getOgImageUrl() {
-        return ogImageUrl;
+    public String getPageStatus() {
+        return pageStatus;
     }
 
-    public void setOgImageUrl(String ogImageUrl) {
-        this.ogImageUrl = ogImageUrl;
+    public void setPageStatus(String pageStatus) {
+        this.pageStatus = pageStatus;
     }
 
-    public String getOgPageUrl() {
-        return ogPageUrl;
+    public String getCoverStatus() {
+        return coverStatus;
     }
 
-    public void setOgPageUrl(String ogPageUrl) {
-        this.ogPageUrl = ogPageUrl;
+    public void setCoverStatus(String coverStatus) {
+        this.coverStatus = coverStatus;
     }
 
-    public String getOgShareUrl() {
-        return ogShareUrl;
+    public String getCoverUrl() {
+        return coverUrl;
     }
 
-    public void setOgShareUrl(String ogShareUrl) {
-        this.ogShareUrl = ogShareUrl;
+    public void setCoverUrl(String coverUrl) {
+        this.coverUrl = coverUrl;
     }
 
-    public String getOgTitle() {
-        return ogTitle;
+    public String getNarrationStatus() {
+        return narrationStatus;
     }
 
-    public void setOgTitle(String ogTitle) {
-        this.ogTitle = ogTitle;
+    public void setNarrationStatus(String narrationStatus) {
+        this.narrationStatus = narrationStatus;
     }
 
-    public String getOgDescription() {
-        return ogDescription;
+    public String getNarrationUrl() {
+        return narrationUrl;
     }
 
-    public void setOgDescription(String ogDescription) {
-        this.ogDescription = ogDescription;
+    public void setNarrationUrl(String narrationUrl) {
+        this.narrationUrl = narrationUrl;
     }
 
-    public String getImageErrorMessage() {
-        return imageErrorMessage;
+    public String getPublishError() {
+        return publishError;
     }
 
-    public void setImageErrorMessage(String imageErrorMessage) {
-        this.imageErrorMessage = imageErrorMessage;
+    public void setPublishError(String publishError) {
+        this.publishError = publishError;
     }
 
-    public String getAudioStatus() {
-        return audioStatus;
+    public Long getPublishRequestedAt() {
+        return publishRequestedAt;
     }
 
-    public void setAudioStatus(String audioStatus) {
-        this.audioStatus = audioStatus;
+    public void setPublishRequestedAt(Long publishRequestedAt) {
+        this.publishRequestedAt = publishRequestedAt;
     }
 
-    public String getAudioUrl() {
-        return audioUrl;
+    public Long getPublishSettledAt() {
+        return publishSettledAt;
     }
 
-    public void setAudioUrl(String audioUrl) {
-        this.audioUrl = audioUrl;
+    public void setPublishSettledAt(Long publishSettledAt) {
+        this.publishSettledAt = publishSettledAt;
     }
 
-    public long getAudioPlayCount() {
-        return audioPlayCount;
+    public String getRegenerationStatus() {
+        return regenerationStatus;
     }
 
-    public void setAudioPlayCount(long audioPlayCount) {
-        this.audioPlayCount = audioPlayCount;
+    public void setRegenerationStatus(String regenerationStatus) {
+        this.regenerationStatus = regenerationStatus;
     }
 
-    public String getAudioErrorMessage() {
-        return audioErrorMessage;
+    public String getRegenerationError() {
+        return regenerationError;
     }
 
-    public void setAudioErrorMessage(String audioErrorMessage) {
-        this.audioErrorMessage = audioErrorMessage;
+    public void setRegenerationError(String regenerationError) {
+        this.regenerationError = regenerationError;
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String getRegenerationRequestKey() {
+        return regenerationRequestKey;
+    }
+
+    public void setRegenerationRequestKey(String regenerationRequestKey) {
+        this.regenerationRequestKey = regenerationRequestKey;
+    }
+
+    public String getShareTitle() {
+        return shareTitle;
+    }
+
+    public void setShareTitle(String shareTitle) {
+        this.shareTitle = shareTitle;
     }
 }

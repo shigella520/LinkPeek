@@ -108,7 +108,7 @@ public class NotificationConfigService {
                     messageBody
             );
             NotificationDeliveryService.SendResult result = deliveryService.sendWebhook(
-                    null, channel, NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS.name(), now(), body);
+                    null, channel, NotificationEventType.SHARE_SUMMARY_PAGE_READY.name(), now(), body);
             return new TestResponse(
                     result.success(),
                     result.success() ? "测试成功。" : "测试失败。",
@@ -276,7 +276,7 @@ public class NotificationConfigService {
 
     private String normalizeFilters(NotificationEventType eventType, JsonNode filters) {
         NotificationTaskFilters normalized = NotificationTaskFilters.parse(
-                eventType == NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS ? filters : null);
+                eventType.shareSummaryEvent() ? filters : null);
         try {
             return objectMapper.writeValueAsString(normalized);
         } catch (JsonProcessingException exception) {

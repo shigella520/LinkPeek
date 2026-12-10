@@ -6,8 +6,6 @@ import io.github.shigella520.linkpeek.server.admin.model.NotificationChannelReco
 import io.github.shigella520.linkpeek.server.admin.model.NotificationDeliveryRecord;
 import io.github.shigella520.linkpeek.server.admin.model.NotificationEventType;
 import io.github.shigella520.linkpeek.server.admin.model.NotificationTaskRecord;
-import io.github.shigella520.linkpeek.server.admin.model.ShareSummaryAudioRecord;
-import io.github.shigella520.linkpeek.server.admin.model.ShareSummaryImageRecord;
 import io.github.shigella520.linkpeek.server.admin.model.ShareSummaryRunRecord;
 import io.github.shigella520.linkpeek.server.admin.persistence.NotificationMapper;
 import io.github.shigella520.linkpeek.server.config.LinkPeekProperties;
@@ -56,7 +54,7 @@ final class NotificationTestFixtures {
     static NotificationDeliveryRecord failedDelivery() {
         NotificationDeliveryRecord delivery = new NotificationDeliveryRecord();
         delivery.setId(9L);
-        delivery.setEventType("SHARE_SUMMARY_IMAGE_SUCCESS");
+        delivery.setEventType("SHARE_SUMMARY_PAGE_READY");
         delivery.setChannelId(3L);
         delivery.setStatus("FAILED");
         delivery.setAttemptCount(3);
@@ -134,43 +132,5 @@ final class NotificationTestFixtures {
         run.setAiDurationMs(18000);
         run.setReport("报告内容");
         return run;
-    }
-
-    static ShareSummaryImageRecord failedImage() {
-        ShareSummaryImageRecord image = new ShareSummaryImageRecord();
-        image.setId(99L);
-        image.setRunId(12L);
-        image.setAttemptNo(1);
-        image.setStatus("FAILED");
-        image.setProviderType("OPENAI_COMPATIBLE");
-        image.setModel("gpt-image-2");
-        image.setImageSize("auto");
-        image.setOutputFormat("png");
-        image.setQuality("auto");
-        image.setOgTitle("LinkPeek - 2026年第22周周报");
-        image.setOgDescription("描述");
-        image.setErrorMessage("IMAGE_QUEUE_FULL");
-        image.setCreatedAt(1770000000000L);
-        image.setFinishedAt(1770000001000L);
-        return image;
-    }
-
-    static ShareSummaryAudioRecord failedAudio() {
-        ShareSummaryAudioRecord audio = new ShareSummaryAudioRecord();
-        audio.setId(88L);
-        audio.setRunId(12L);
-        audio.setAttemptNo(1);
-        audio.setStatus("FAILED");
-        audio.setProviderType("OPENAI_COMPATIBLE");
-        audio.setModel("tts-1");
-        audio.setVoice("zh-CN-YunhaoNeural");
-        audio.setSpeed(1.2);
-        audio.setPitch(0);
-        audio.setStyle("newscast");
-        audio.setOutputFormat("mp3");
-        audio.setErrorMessage("AUDIO_QUEUE_FULL");
-        audio.setCreatedAt(1770000000000L);
-        audio.setFinishedAt(1770000001000L);
-        return audio;
     }
 }

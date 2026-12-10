@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "linkpeek": {
+      "type": "streamable-http",
+      "url": "http://192.168.31.72:51593/mcp",
+      "headers": { "Authorization": "${LINKPEEK_MCP_TOKEN}" }
+    }
+  }
+}

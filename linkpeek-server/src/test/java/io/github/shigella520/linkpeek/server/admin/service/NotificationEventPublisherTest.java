@@ -2,6 +2,7 @@ package io.github.shigella520.linkpeek.server.admin.service;
 
 import io.github.shigella520.linkpeek.server.admin.model.NotificationDeliveryRecord;
 import io.github.shigella520.linkpeek.server.admin.model.NotificationEventType;
+import io.github.shigella520.linkpeek.server.admin.model.ShareSummaryRunRecord;
 import io.github.shigella520.linkpeek.server.admin.persistence.NotificationMapper;
 import io.github.shigella520.linkpeek.server.ai.AiProviderAutoDowngradedEvent;
 import io.github.shigella520.linkpeek.server.ai.AiProviderRequestFailedEvent;
@@ -18,35 +19,63 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NotificationEventPublisherTest {
     @Test
-    void publishesShareSummaryImageFailedDelivery() {
+    void publishesShareSummaryPageReadyDeliveryWithPagePlaceholders() {
         NotificationMapper mapper = mapperForPublish(
-                NotificationEventType.SHARE_SUMMARY_IMAGE_FAILED,
-                "Image {{run.taskName}} #{{image.id}} {{image.status}} {{error.type}} {{error.message}}"
+                NotificationEventType.SHARE_SUMMARY_PAGE_READY,
+                "{{run.taskName}} #{{run.id}} {{page.title}} {{page.url}} {{page.coverStatus}} {{page.coverUrl}} {{page.narrationStatus}} [{{error.message}}]"
         );
         NotificationEventPublisher service = publisher(mapper);
 
-        service.publishShareSummaryImageFailed(shareSummaryRun(), failedImage(), "RejectedExecutionException", "IMAGE_QUEUE_FULL");
+        service.publishShareSummaryPageReady(publishedRun(), "", "");
 
         NotificationDeliveryRecord delivery = insertedDelivery(mapper);
-        assertEquals("SHARE_SUMMARY_IMAGE_FAILED", delivery.getEventType());
-        assertEquals("SHARE_SUMMARY_IMAGE_FAILED:99", delivery.getEventKey());
-        assertTrue(delivery.getRequestBody().contains("Image 每周分享总结 #99 FAILED RejectedExecutionException IMAGE_QUEUE_FULL"));
+        assertEquals("SHARE_SUMMARY_PAGE_READY", delivery.getEventType());
+        assertEquals("SHARE_SUMMARY_PAGE_READY:12:1770000100000", delivery.getEventKey());
+        assertEquals("每周分享总结 #12 LinkPeek - 2026年第06周周报 https://parrotbox.example.test/p/page-token READY "
+                + "https://parrotbox.example.test/p/page-token/cover.png?v=1 READY []", delivery.getRequestBody());
     }
 
     @Test
-    void publishesShareSummaryAudioFailedDelivery() {
+    void publishesShareSummaryPageFailedDeliveryWithFallbackError() {
         NotificationMapper mapper = mapperForPublish(
-                NotificationEventType.SHARE_SUMMARY_AUDIO_FAILED,
-                "Audio {{run.taskName}} #{{audio.id}} {{audio.voice}} {{audio.status}} {{error.type}} {{error.message}}"
+                NotificationEventType.SHARE_SUMMARY_PAGE_FAILED,
+                "{{page.status}} {{error.type}} {{error.message}}"
         );
         NotificationEventPublisher service = publisher(mapper);
+        ShareSummaryRunRecord run = publishedRun();
+        run.setPageStatus("FAILED");
 
-        service.publishShareSummaryAudioFailed(shareSummaryRun(), failedAudio(), "RejectedExecutionException", "AUDIO_QUEUE_FULL");
+        service.publishShareSummaryPageFailed(run, "", "");
 
         NotificationDeliveryRecord delivery = insertedDelivery(mapper);
-        assertEquals("SHARE_SUMMARY_AUDIO_FAILED", delivery.getEventType());
-        assertEquals("SHARE_SUMMARY_AUDIO_FAILED:88", delivery.getEventKey());
-        assertTrue(delivery.getRequestBody().contains("Audio 每周分享总结 #88 zh-CN-YunhaoNeural FAILED RejectedExecutionException AUDIO_QUEUE_FULL"));
+        assertEquals("SHARE_SUMMARY_PAGE_FAILED:12:1770000100000", delivery.getEventKey());
+        assertEquals("FAILED ShareSummaryPublishException Share page publishing failed.", delivery.getRequestBody());
+    }
+
+    @Test
+    void pageEventsHonourShareSummaryTaskFilters() {
+        NotificationMapper mapper = mapperForPublish(NotificationEventType.SHARE_SUMMARY_PAGE_FAILED, "{{run.id}}");
+        mapper.selectEnabledTasksByEventType("SHARE_SUMMARY_PAGE_FAILED").get(0)
+                .setFiltersJson("{\"periodTypes\":[\"DAILY\"],\"triggerTypes\":[],\"shareSummaryTaskIds\":[]}");
+        NotificationEventPublisher service = publisher(mapper);
+
+        service.publishShareSummaryPageFailed(publishedRun(), "CoverFailed", "封面生成失败");
+
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).insertDelivery(org.mockito.ArgumentMatchers.any());
+    }
+
+    private static ShareSummaryRunRecord publishedRun() {
+        ShareSummaryRunRecord run = shareSummaryRun();
+        run.setShareTitle("LinkPeek - 2026年第06周周报");
+        run.setPageId("page-token");
+        run.setPageUrl("https://parrotbox.example.test/p/page-token");
+        run.setPageStatus("READY");
+        run.setCoverStatus("READY");
+        run.setCoverUrl("https://parrotbox.example.test/p/page-token/cover.png?v=1");
+        run.setNarrationStatus("READY");
+        run.setNarrationUrl("https://parrotbox.example.test/p/page-token/audio.mp3?v=1");
+        run.setPublishRequestedAt(1770000100000L);
+        return run;
     }
 
     @Test

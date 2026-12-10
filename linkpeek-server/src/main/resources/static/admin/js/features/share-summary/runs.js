@@ -1,20 +1,15 @@
-// Share summary report list: statuses, actions, regeneration and asset generation.
+// Share summary report list: statuses, actions and ParrotBox publishing.
 import {fetchJson} from "../../core/api.js";
 import {escapeAttribute, escapeHtml, formatShortTimestamp, formatTimestamp} from "../../core/format.js";
 import {state} from "../../core/state.js";
 import {confirmDangerAction, resetDangerAction, setFeedback} from "../../core/ui.js";
 import {
-    closeShareSummaryAudioConfigModal,
-    closeShareSummaryImageConfigModal,
-    loadShareSummaryAudioConfig,
-    loadShareSummaryImageConfig,
-    openShareSummaryAudioConfigModal,
-    openShareSummaryImageConfigModal,
-    saveShareSummaryAudioConfig,
-    saveShareSummaryImageConfig,
-    testShareSummaryAudioConfig,
-    updateShareSummaryAudioProviderFields,
-} from "./asset-config.js";
+    closeParrotBoxConfigModal,
+    loadParrotBoxConfig,
+    openParrotBoxConfigModal,
+    saveParrotBoxConfig,
+    testParrotBoxConfig,
+} from "./parrotbox-config.js";
 import {
     bindShareSummaryAssetButtons,
     closeShareSummaryImageViewer,
@@ -37,14 +32,10 @@ export function bindShareSummary() {
     });
     setSummaryView(new URLSearchParams(location.search).get("summaryView") || "reports", false);
     document.getElementById("share-summary-new-button").addEventListener("click", openShareSummaryTaskModalForCreate);
-    document.getElementById("share-summary-image-config-button").addEventListener("click", openShareSummaryImageConfigModal);
-    document.getElementById("share-summary-image-config-cancel-button").addEventListener("click", closeShareSummaryImageConfigModal);
-    document.getElementById("share-summary-image-config-form").addEventListener("submit", saveShareSummaryImageConfig);
-    document.getElementById("share-summary-audio-config-button").addEventListener("click", openShareSummaryAudioConfigModal);
-    document.getElementById("share-summary-audio-config-cancel-button").addEventListener("click", closeShareSummaryAudioConfigModal);
-    document.getElementById("share-summary-audio-config-test-button").addEventListener("click", testShareSummaryAudioConfig);
-    document.getElementById("share-summary-audio-config-form").addEventListener("submit", saveShareSummaryAudioConfig);
-    document.getElementById("share-summary-audio-provider-type").addEventListener("change", () => updateShareSummaryAudioProviderFields(true));
+    document.getElementById("share-summary-parrotbox-config-button").addEventListener("click", openParrotBoxConfigModal);
+    document.getElementById("share-summary-parrotbox-config-cancel-button").addEventListener("click", closeParrotBoxConfigModal);
+    document.getElementById("share-summary-parrotbox-config-test-button").addEventListener("click", testParrotBoxConfig);
+    document.getElementById("share-summary-parrotbox-config-form").addEventListener("submit", saveParrotBoxConfig);
     document.getElementById("share-summary-task-cancel-button").addEventListener("click", closeShareSummaryTaskModal);
     document.getElementById("share-summary-run-cancel-button").addEventListener("click", closeShareSummaryRunModal);
     document.getElementById("share-summary-task-period").addEventListener("change", updateShareSummaryPeriodFields);
@@ -97,8 +88,7 @@ function setSummaryView(view, updateUrl = true) {
 }
 
 export async function loadShareSummary() {
-    await loadShareSummaryImageConfig();
-    await loadShareSummaryAudioConfig();
+    await loadParrotBoxConfig();
     await loadShareSummaryTasks();
     await loadShareSummaryRuns();
 }
@@ -145,16 +135,11 @@ function renderShareSummaryRuns() {
     } else {
         body.innerHTML = items.map(run => `
             <tr class="share-summary-run-row">
-                <td data-label="报告"><strong>${escapeHtml(run.ogTitle || run.taskName || "分享总结")}</strong>
+                <td data-label="报告"><strong>${escapeHtml(run.shareTitle || run.taskName || "分享总结")}</strong>
                     <div class="keyline">${escapeHtml(run.taskName || "")} · ${run.triggerType === "MANUAL" ? "手动" : "定时"} · ${escapeHtml(run.inputLinkCount || 0)} 条链接</div>
                     <div class="keyline">${escapeHtml(formatTimestamp(run.startedAt))}</div></td>
                 <td data-label="统计窗口" class="summary-window-cell">${renderSummaryWindow(run.windowStart, run.windowEnd)}</td>
-                <td data-label="生成状态"><div class="summary-stage-list">
-                    <span>文字 ${renderRunStatus(run.status)}</span>
-                    <span>图片 ${renderImageStatus(run.imageStatus)}</span>
-                    <span>音频 ${renderAudioStatus(run.audioStatus)}</span>
-                    ${run.regenerationStatus ? `<span>整体生成：${escapeHtml(regenerationLabel(run.regenerationStatus))}</span>` : ""}
-                </div>${renderRunErrorHint(run.errorMessage)}</td>
+                <td data-label="生成状态">${renderShareSummaryStages(run)}${renderRunErrorHint(run.errorMessage || run.regenerationError || run.publishError)}</td>
                 <td data-label="操作" class="share-summary-run-action-cell">${renderShareSummaryRunActions(run)}</td>
             </tr>`).join("");
     }
@@ -168,6 +153,16 @@ function renderShareSummaryRuns() {
     renderShareSummaryRunPagination(payload);
 }
 
+export function renderShareSummaryStages(run) {
+    return `<div class="summary-stage-list">
+        <span>文字 ${renderRunStatus(run.status)}</span>
+        <span>分享页 ${renderPageStatus(run.pageStatus)}${run.pageStatus && run.pageStatus !== "NOT_PUBLISHED"
+            ? `<span class="keyline">封面 ${escapeHtml(assetStatusLabel(run.coverStatus))} · 朗读 ${escapeHtml(assetStatusLabel(run.narrationStatus))}</span>` : ""}</span>
+        ${run.regenerationStatus === "RUNNING" ? `<span>整体重新生成：正在重写文字</span>` : ""}
+        ${run.regenerationStatus === "FAILED" ? `<span>整体重新生成：失败</span>` : ""}
+    </div>`;
+}
+
 async function deleteShareSummaryRun(button) {
     if (!confirmDangerAction(button, "确认删除")) {
         return;
@@ -176,12 +171,14 @@ async function deleteShareSummaryRun(button) {
     button.disabled = true;
     setFeedback("share-summary-history-feedback", "正在删除分享总结记录...", "");
     try {
-        await fetchJson(`/api/admin/share-summary/runs/${encodeURIComponent(runId)}`, {method: "DELETE"});
+        const result = await fetchJson(`/api/admin/share-summary/runs/${encodeURIComponent(runId)}`, {method: "DELETE"});
         if (state.activeShareSummaryRunId && String(state.activeShareSummaryRunId) === String(runId)) {
             closeShareSummaryRunModal(false);
         }
         await reloadShareSummaryRunsAfterDelete();
-        setFeedback("share-summary-history-feedback", "分享总结记录已删除。", "is-success");
+        setFeedback("share-summary-history-feedback", result?.pageDeleted
+            ? "分享总结记录和 ParrotBox 分享页已删除。"
+            : "分享总结记录已删除。", "is-success");
     } catch (error) {
         resetDangerAction(button);
         button.disabled = false;
@@ -197,52 +194,50 @@ async function reloadShareSummaryRunsAfterDelete() {
     await loadShareSummaryRuns();
 }
 
+// A run is busy while its text, its share page or a full regeneration is in progress.
 export function shareSummaryBusy(run) {
-    return ["QUEUED", "TEXT", "ASSETS"].includes(run.regenerationStatus)
-        || run.status === "RUNNING" || ["PENDING", "GENERATING"].includes(run.imageStatus)
-        || ["PENDING", "GENERATING"].includes(run.audioStatus);
+    return run.status === "RUNNING" || run.pageStatus === "PUBLISHING" || run.regenerationStatus === "RUNNING";
 }
 
-export function regenerationLabel(status) {
-    return {QUEUED: "排队中", TEXT: "生成文字中", ASSETS: "生成图片和音频中", SUCCESS: "已完成",
-        PARTIAL_FAILED: "素材生成失败", FAILED: "生成失败", EMPTY: "无可生成内容"}[status] || status || "";
+export function canPublishShareSummary(run) {
+    return run.status === "SUCCESS" && !shareSummaryBusy(run)
+        && (!run.pageStatus || run.pageStatus === "NOT_PUBLISHED" || run.pageStatus === "FAILED");
+}
+
+export function canRegenerateShareSummaryAssets(run) {
+    return Boolean(run.pageId) && !shareSummaryBusy(run);
 }
 
 export function renderRegenerationButton(run) {
-    return `<button type="button" data-regenerate-share-summary="${escapeAttribute(run.id)}" ${shareSummaryBusy(run) ? "disabled" : ""}>重新生成分享总结</button>`;
+    return `<button type="button" class="secondary" data-regenerate-share-summary="${escapeAttribute(run.id)}" ${shareSummaryBusy(run) ? "disabled" : ""}>整体重新生成</button>`;
+}
+
+export function renderShareSummaryPageActionButtons(run) {
+    const assets = canRegenerateShareSummaryAssets(run) ? "" : "disabled";
+    return `<button type="button" class="secondary" data-publish-share-summary="${escapeAttribute(run.id)}" ${canPublishShareSummary(run) ? "" : "disabled"}>发布到 ParrotBox</button>
+        <button type="button" class="secondary" data-regenerate-share-cover="${escapeAttribute(run.id)}" ${assets}>重新生成封面</button>
+        <button type="button" class="secondary" data-regenerate-share-narration="${escapeAttribute(run.id)}" ${assets}>重新生成朗读</button>`;
+}
+
+export function renderShareLinkButtons(run) {
+    const url = run.pageUrl || "";
+    return `<button type="button" class="secondary" data-copy-url="${escapeAttribute(url)}" ${url ? "" : "disabled"}>复制分享链接</button>
+        <button type="button" class="secondary" data-open-url="${escapeAttribute(url)}" ${url ? "" : "disabled"}>打开分享页</button>`;
 }
 
 export function renderShareSummaryRunActions(run) {
-    const canGenerate = run.status === "SUCCESS";
-    const hasImage = Boolean(run.ogImageUrl);
-    const hasAudio = Boolean(run.audioUrl);
     return `<div class="row-actions share-summary-run-actions">
         <button type="button" class="secondary" data-view-share-run="${escapeAttribute(run.id)}">查看</button>
         <details class="summary-action-menu"><summary>分享</summary><div class="summary-action-options">
-            <button type="button" class="secondary" data-copy-url="${escapeAttribute(shareSummaryOgShareUrl(run))}" ${shareSummaryOgShareUrl(run) ? "" : "disabled"}>复制分享链接</button>
-            <button type="button" class="secondary" data-copy-url="${escapeAttribute(run.ogImageUrl || "")}" ${hasImage ? "" : "disabled"}>复制图片链接</button>
-            <button type="button" class="secondary" data-copy-url="${escapeAttribute(run.audioUrl || "")}" ${hasAudio ? "" : "disabled"}>复制音频链接</button>
-            ${!hasImage && !hasAudio ? '<span class="keyline">素材生成后可分享</span>' : ''}
+            ${renderShareLinkButtons(run)}
+            ${run.pageUrl ? "" : '<span class="keyline">发布到 ParrotBox 后可分享</span>'}
         </div></details>
         <details class="summary-action-menu"><summary>更多</summary><div class="summary-action-options">
+            ${renderShareSummaryPageActionButtons(run)}
             ${renderRegenerationButton(run)}
-            ${renderShareSummaryImageActionButton(run, canGenerate, hasImage)}
-            ${renderShareSummaryAudioActionButton(run, canGenerate, hasAudio)}
             <button type="button" class="danger" data-delete-share-run="${escapeAttribute(run.id)}" ${shareSummaryBusy(run) ? "disabled" : ""}>删除报告</button>
         </div></details>
     </div>`;
-}
-
-export function renderShareSummaryImageActionButton(run, canGenerate = run.status === "SUCCESS", hasImage = Boolean(run.ogImageUrl)) {
-    const imageActionAttribute = hasImage ? "data-regenerate-share-image" : "data-generate-share-image";
-    const imageActionLabel = hasImage ? "重新生成图片" : "生成图片";
-    return `<button type="button" class="secondary" ${imageActionAttribute}="${escapeAttribute(run.id)}" ${canGenerate && !shareSummaryBusy(run) ? "" : "disabled"}>${imageActionLabel}</button>`;
-}
-
-export function renderShareSummaryAudioActionButton(run, canGenerate = run.status === "SUCCESS", hasAudio = Boolean(run.audioUrl)) {
-    const audioActionAttribute = hasAudio ? "data-regenerate-share-audio" : "data-generate-share-audio";
-    const audioActionLabel = hasAudio ? "重新生成音频" : "生成音频";
-    return `<button type="button" class="secondary" ${audioActionAttribute}="${escapeAttribute(run.id)}" ${canGenerate && !shareSummaryBusy(run) ? "" : "disabled"}>${audioActionLabel}</button>`;
 }
 
 function renderShareSummaryRunPagination(payload) {
@@ -263,6 +258,17 @@ export function renderRunStatus(status) {
     return `<span class="status-pill ${className}" title="${escapeAttribute(normalized)}">${escapeHtml(labels[normalized] || normalized)}</span>`;
 }
 
+export function renderPageStatus(status) {
+    const normalized = status || "NOT_PUBLISHED";
+    const className = normalized === "READY" ? "is-success" : ["FAILED", "PARTIAL"].includes(normalized) ? "is-warning" : "";
+    const labels = {NOT_PUBLISHED: "未发布", PUBLISHING: "生成中", READY: "已就绪", PARTIAL: "部分完成", FAILED: "失败"};
+    return `<span class="status-pill ${className}" title="${escapeAttribute(normalized)}">${escapeHtml(labels[normalized] || normalized)}</span>`;
+}
+
+export function assetStatusLabel(status) {
+    return {SKIPPED: "未生成", PENDING: "排队中", GENERATING: "生成中", READY: "已完成", FAILED: "失败"}[status] || "-";
+}
+
 function renderSummaryWindow(start, end) {
     return `
         <div class="window-range">
@@ -272,31 +278,20 @@ function renderSummaryWindow(start, end) {
     `;
 }
 
-export function renderImageStatus(status) {
-    const normalized = status || "NOT_GENERATED";
-    const className = normalized === "SUCCESS" ? "is-success" : normalized === "FAILED" || normalized === "TIMEOUT" ? "is-warning" : "";
-    const labels = {NOT_GENERATED: "未生成", PENDING: "排队中", GENERATING: "生成中", SUCCESS: "已完成", FAILED: "失败", TIMEOUT: "超时"};
-    return `<span class="status-pill ${className}" title="${escapeAttribute(normalized)}">${escapeHtml(labels[normalized] || normalized)}</span>`;
-}
-
-export function renderAudioStatus(status) {
-    return renderImageStatus(status || "NOT_GENERATED");
-}
-
-export async function regenerateShareSummary(runId, versionId = null) {
+// 整体重新生成: one submission at a time, each with its own Idempotency-Key.
+export async function regenerateShareSummary(runId) {
     if (state.shareSummarySubmitting) return;
     state.shareSummarySubmitting = true;
-    document.querySelectorAll("[data-regenerate-share-summary], [data-retry-share-version]").forEach(button => { button.disabled = true; });
-    setFeedback("share-summary-history-feedback", "正在提交重新生成任务...", "");
+    document.querySelectorAll("[data-regenerate-share-summary]").forEach(button => { button.disabled = true; });
+    setFeedback("share-summary-history-feedback", "正在提交整体重新生成...", "");
     try {
-        const path = versionId ? `versions/${encodeURIComponent(versionId)}/retry` : "regenerate";
-        await fetchJson(`/api/admin/share-summary/runs/${encodeURIComponent(runId)}/${path}`, {
+        await fetchJson(`/api/admin/share-summary/runs/${encodeURIComponent(runId)}/regenerate`, {
             method: "POST",
             headers: {Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID()}
         });
         await loadShareSummaryRuns();
         await openShareSummaryRunDetail(runId);
-        setFeedback("share-summary-run-modal-feedback", "已提交。三项全部成功后原链接统一更新，完成前继续展示旧版本。", "is-success");
+        setFeedback("share-summary-run-modal-feedback", "已提交。文字重写成功后会发布为新的分享页，分享链接会变化；原分享页保留在 ParrotBox。", "is-success");
     } catch (error) {
         setFeedback("share-summary-history-feedback", error.message, "is-error");
         setFeedback("share-summary-run-modal-feedback", error.message, "is-error");
@@ -305,6 +300,35 @@ export async function regenerateShareSummary(runId, versionId = null) {
         // Refresh eligibility from server state after both successful and failed admission.
         await loadShareSummaryRuns();
         if (state.activeShareSummaryRunId) refreshShareSummaryRunDetail(state.activeShareSummaryRunId).catch(() => {});
+    }
+}
+
+export async function publishShareSummary(runId) {
+    await submitPageAction(runId, "publish", "正在发布到 ParrotBox...", "已提交发布，分享页生成后自动更新状态。");
+}
+
+export async function regenerateShareSummaryAsset(runId, asset) {
+    const label = asset === "cover" ? "封面" : "朗读";
+    await submitPageAction(runId, `${asset}/regenerate`, `正在请求重新生成${label}...`,
+        `已请求重新生成${label}，分享链接不变，新${label}生成前继续展示旧版本。`);
+}
+
+async function submitPageAction(runId, path, pendingMessage, successMessage) {
+    if (!runId) {
+        return;
+    }
+    setFeedback("share-summary-history-feedback", pendingMessage, "");
+    try {
+        await fetchJson(`/api/admin/share-summary/runs/${encodeURIComponent(runId)}/${path}`, {method: "POST"});
+        await loadShareSummaryRuns();
+        if (state.activeShareSummaryRunId && String(state.activeShareSummaryRunId) === String(runId)) {
+            await refreshShareSummaryRunDetail(runId);
+            setFeedback("share-summary-run-modal-feedback", successMessage, "is-success");
+        }
+        setFeedback("share-summary-history-feedback", successMessage, "is-success");
+    } catch (error) {
+        setFeedback("share-summary-history-feedback", error.message, "is-error");
+        setFeedback("share-summary-run-modal-feedback", error.message, "is-error");
     }
 }
 
@@ -324,44 +348,6 @@ export function scheduleShareSummaryRefresh() {
     }, 3000);
 }
 
-export async function generateShareSummaryImage(runId, regenerate) {
-    if (!runId) {
-        return;
-    }
-    setFeedback("share-summary-history-feedback", regenerate ? "正在重新生成图片..." : "正在生成图片...", "");
-    try {
-        const path = regenerate ? "image/regenerate" : "image";
-        await fetchJson(`/api/admin/share-summary/runs/${encodeURIComponent(runId)}/${path}`, {method: "POST"});
-        await loadShareSummaryRuns();
-        if (state.activeShareSummaryRunId && String(state.activeShareSummaryRunId) === String(runId)) {
-            await openShareSummaryRunDetail(runId);
-        }
-        setFeedback("share-summary-history-feedback", "图片任务已提交。", "is-success");
-    } catch (error) {
-        setFeedback("share-summary-history-feedback", error.message, "is-error");
-        setFeedback("share-summary-run-modal-feedback", error.message, "is-error");
-    }
-}
-
-export async function generateShareSummaryAudio(runId, regenerate) {
-    if (!runId) {
-        return;
-    }
-    setFeedback("share-summary-history-feedback", regenerate ? "正在重新生成音频..." : "正在生成音频...", "");
-    try {
-        const path = regenerate ? "audio/regenerate" : "audio";
-        await fetchJson(`/api/admin/share-summary/runs/${encodeURIComponent(runId)}/${path}`, {method: "POST"});
-        await loadShareSummaryRuns();
-        if (state.activeShareSummaryRunId && String(state.activeShareSummaryRunId) === String(runId)) {
-            await openShareSummaryRunDetail(runId);
-        }
-        setFeedback("share-summary-history-feedback", "音频任务已提交。", "is-success");
-    } catch (error) {
-        setFeedback("share-summary-history-feedback", error.message, "is-error");
-        setFeedback("share-summary-run-modal-feedback", error.message, "is-error");
-    }
-}
-
 export async function copyShareSummaryUrl(url) {
     if (!url) {
         return;
@@ -375,13 +361,15 @@ export async function copyShareSummaryUrl(url) {
     }
 }
 
+export function openShareSummaryUrl(url) {
+    if (url && /^https?:\/\//i.test(url)) {
+        window.open(url, "_blank", "noopener");
+    }
+}
+
 function renderRunErrorHint(errorMessage) {
     if (!errorMessage) {
         return "";
     }
     return `<div class="keyline summary-error-hint" title="${escapeAttribute(errorMessage)}">${escapeHtml(errorMessage)}</div>`;
-}
-
-export function shareSummaryOgShareUrl(run) {
-    return run.ogShareUrl || run.ogPageUrl || "";
 }

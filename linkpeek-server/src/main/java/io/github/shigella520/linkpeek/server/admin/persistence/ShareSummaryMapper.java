@@ -33,6 +33,22 @@ public interface ShareSummaryMapper {
             @Param("finishedAt") long finishedAt
     );
 
+    int updatePublishState(ShareSummaryRunRecord run);
+
+    /** Settles the publish operation requested at {@code requestedAt}; 0 when it already settled or was replaced. */
+    int settlePublishState(@Param("run") ShareSummaryRunRecord run, @Param("requestedAt") long requestedAt);
+
+    int updateRegenerationState(
+            @Param("id") long id,
+            @Param("status") String status,
+            @Param("error") String error,
+            @Param("requestKey") String requestKey
+    );
+
+    int failInterruptedRegenerations(@Param("error") String error);
+
+    List<ShareSummaryRunRecord> selectRunsByPageStatus(@Param("pageStatus") String pageStatus);
+
     ShareSummaryRunRecord selectRun(@Param("id") long id);
 
     int deleteRun(@Param("id") long id);

@@ -7,8 +7,6 @@ import io.github.shigella520.linkpeek.server.admin.model.NotificationDeliveryRec
 import io.github.shigella520.linkpeek.server.admin.model.NotificationDeliveryStatus;
 import io.github.shigella520.linkpeek.server.admin.model.NotificationEventType;
 import io.github.shigella520.linkpeek.server.admin.model.NotificationTaskRecord;
-import io.github.shigella520.linkpeek.server.admin.model.ShareSummaryAudioRecord;
-import io.github.shigella520.linkpeek.server.admin.model.ShareSummaryImageRecord;
 import io.github.shigella520.linkpeek.server.admin.model.ShareSummaryRunRecord;
 import io.github.shigella520.linkpeek.server.admin.persistence.NotificationMapper;
 import io.github.shigella520.linkpeek.server.ai.AiProviderAutoDowngradedEvent;
@@ -70,50 +68,40 @@ public class NotificationEventPublisher {
         this.clock = clock;
     }
 
-    public void publishShareSummaryImageSuccess(ShareSummaryRunRecord run, ShareSummaryImageRecord image) {
-        if (run == null || image == null || image.getId() == null) {
+    /**
+     * The share page of {@code run} settled with its cover ready. {@code errorMessage} describes what
+     * did not succeed when the page is only PARTIAL (for example the narration), and is blank otherwise.
+     */
+    public void publishShareSummaryPageReady(ShareSummaryRunRecord run, String errorType, String errorMessage) {
+        publishShareSummaryPage(NotificationEventType.SHARE_SUMMARY_PAGE_READY, run, optionalStrip(errorType), optionalStrip(errorMessage));
+    }
+
+    /** Publishing the share page of {@code run} failed, or it settled without a ready cover. */
+    public void publishShareSummaryPageFailed(ShareSummaryRunRecord run, String errorType, String errorMessage) {
+        publishShareSummaryPage(NotificationEventType.SHARE_SUMMARY_PAGE_FAILED, run,
+                errorValue(errorType, "ShareSummaryPublishException"), errorValue(errorMessage, "Share page publishing failed."));
+    }
+
+    private void publishShareSummaryPage(NotificationEventType eventType, ShareSummaryRunRecord run, String errorType, String errorMessage) {
+        if (run == null || run.getId() == null) {
             return;
         }
-        NotificationEventType eventType = NotificationEventType.SHARE_SUMMARY_IMAGE_SUCCESS;
         long occurredAt = now();
-        String eventKey = eventType.name() + ":" + image.getId();
-        Map<String, Object> values = shareSummaryImageValues(run, image);
-        publishEvent(eventType, eventKey, occurredAt, values, task -> matches(task, run));
-    }
-
-    public void publishShareSummaryImageFailed(ShareSummaryRunRecord run, ShareSummaryImageRecord image) {
-        publishShareSummaryImageFailed(run, image, "", image == null ? "" : image.getErrorMessage());
-    }
-
-    public void publishShareSummaryImageFailed(ShareSummaryRunRecord run, ShareSummaryImageRecord image, String errorType, String errorMessage) {
-        if (run == null || image == null || image.getId() == null) {
-            return;
-        }
-        NotificationEventType eventType = NotificationEventType.SHARE_SUMMARY_IMAGE_FAILED;
-        long occurredAt = now();
-        String eventKey = eventType.name() + ":" + image.getId();
-        Map<String, Object> values = shareSummaryImageValues(run, image);
-        values.put("error.type", errorValue(errorType, "ImageGenerationException"));
-        values.put("error.message", errorValue(errorMessage, "Image generation failed."));
-        publishEvent(eventType, eventKey, occurredAt, values);
-    }
-
-    public void publishShareSummaryAudioFailed(ShareSummaryRunRecord run, ShareSummaryAudioRecord audio) {
-        publishShareSummaryAudioFailed(run, audio, "", audio == null ? "" : audio.getErrorMessage());
-    }
-
-    public void publishShareSummaryAudioFailed(ShareSummaryRunRecord run, ShareSummaryAudioRecord audio, String errorType, String errorMessage) {
-        if (run == null || audio == null || audio.getId() == null) {
-            return;
-        }
-        NotificationEventType eventType = NotificationEventType.SHARE_SUMMARY_AUDIO_FAILED;
-        long occurredAt = now();
-        String eventKey = eventType.name() + ":" + audio.getId();
+        // One event per publish operation: the request time identifies the operation on the run.
+        String eventKey = eventType.name() + ":" + run.getId() + ":"
+                + (run.getPublishRequestedAt() == null ? occurredAt : run.getPublishRequestedAt());
         Map<String, Object> values = shareSummaryRunValues(run);
-        values.putAll(shareSummaryAudioValues(audio));
-        values.put("error.type", errorValue(errorType, "AudioGenerationException"));
-        values.put("error.message", errorValue(errorMessage, "Audio generation failed."));
-        publishEvent(eventType, eventKey, occurredAt, values);
+        values.put("page.id", optionalStrip(run.getPageId()));
+        values.put("page.url", optionalStrip(run.getPageUrl()));
+        values.put("page.title", optionalStrip(run.getShareTitle()));
+        values.put("page.status", optionalStrip(run.getPageStatus()));
+        values.put("page.coverUrl", optionalStrip(run.getCoverUrl()));
+        values.put("page.coverStatus", optionalStrip(run.getCoverStatus()));
+        values.put("page.narrationUrl", optionalStrip(run.getNarrationUrl()));
+        values.put("page.narrationStatus", optionalStrip(run.getNarrationStatus()));
+        values.put("error.type", errorType);
+        values.put("error.message", errorMessage);
+        publishEvent(eventType, eventKey, occurredAt, values, task -> matches(task, run));
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
@@ -267,31 +255,6 @@ public class NotificationEventPublisher {
         return values;
     }
 
-    private Map<String, Object> shareSummaryImageValues(ShareSummaryRunRecord run, ShareSummaryImageRecord image) {
-        Map<String, Object> values = shareSummaryRunValues(run);
-        values.put("image.id", image.getId());
-        values.put("image.runId", image.getRunId());
-        values.put("image.attemptNo", image.getAttemptNo());
-        values.put("image.status", image.getStatus());
-        values.put("image.providerType", image.getProviderType());
-        values.put("image.model", image.getModel());
-        values.put("image.imageSize", image.getImageSize());
-        values.put("image.outputFormat", image.getOutputFormat());
-        values.put("image.quality", image.getQuality());
-        values.put("image.imageUrl", image.getImageUrl());
-        values.put("image.ogImageUrl", image.getOgImageUrl());
-        values.put("image.ogPageUrl", image.getOgPageUrl());
-        values.put("image.ogShareUrl", image.getOgPageUrl());
-        values.put("image.ogTitle", image.getOgTitle());
-        values.put("image.ogDescription", image.getOgDescription());
-        values.put("image.durationMs", image.getDurationMs());
-        values.put("image.createdAt", image.getCreatedAt());
-        values.put("image.startedAt", image.getStartedAt());
-        values.put("image.finishedAt", image.getFinishedAt());
-        values.put("image.errorMessage", optionalStrip(image.getErrorMessage()));
-        return values;
-    }
-
     private Map<String, Object> shareSummaryRunValues(ShareSummaryRunRecord run) {
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("run.id", run.getId());
@@ -310,28 +273,6 @@ public class NotificationEventPublisher {
         values.put("run.aiProviderNames", run.getAiProviderNames());
         values.put("run.aiDurationMs", run.getAiDurationMs());
         values.put("run.report", run.getReport());
-        return values;
-    }
-
-    private Map<String, Object> shareSummaryAudioValues(ShareSummaryAudioRecord audio) {
-        Map<String, Object> values = new LinkedHashMap<>();
-        values.put("audio.id", audio.getId());
-        values.put("audio.runId", audio.getRunId());
-        values.put("audio.attemptNo", audio.getAttemptNo());
-        values.put("audio.status", audio.getStatus());
-        values.put("audio.providerType", audio.getProviderType());
-        values.put("audio.model", audio.getModel());
-        values.put("audio.voice", audio.getVoice());
-        values.put("audio.speed", audio.getSpeed());
-        values.put("audio.pitch", audio.getPitch());
-        values.put("audio.style", audio.getStyle());
-        values.put("audio.outputFormat", audio.getOutputFormat());
-        values.put("audio.audioUrl", audio.getAudioUrl());
-        values.put("audio.durationMs", audio.getDurationMs());
-        values.put("audio.createdAt", audio.getCreatedAt());
-        values.put("audio.startedAt", audio.getStartedAt());
-        values.put("audio.finishedAt", audio.getFinishedAt());
-        values.put("audio.errorMessage", optionalStrip(audio.getErrorMessage()));
         return values;
     }
 

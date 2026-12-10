@@ -33,9 +33,13 @@ public class ProviderConfigService {
         this.clock = clock;
     }
 
+    /** Content provider settings for the admin provider panel. ParrotBox settings (with its API key) are excluded. */
     public Map<String, Map<String, String>> allProviderConfigs() {
         Map<String, Map<String, String>> grouped = new TreeMap<>();
         for (ProviderConfigRecord record : providerConfigMapper.selectAllConfigs()) {
+            if (ParrotBoxConfigService.PROVIDER_ID.equals(record.getProviderId())) {
+                continue;
+            }
             grouped.computeIfAbsent(record.getProviderId(), ignored -> new TreeMap<>())
                     .put(record.getConfigKey(), record.getConfigValue());
         }

@@ -17,15 +17,13 @@ linkpeek-server/src/main/java/io/github/shigella520/linkpeek/server/config/Stati
 
 - 预览统计：预览事件、链接维表和 Dashboard 聚合来源。
 - 管理配置：Prompt、论坛 Cookie、AI Provider、AI Provider 降级配置。
-- 分享总结：任务、执行记录、AI 分享图配置/记录、TTS 音频配置/记录。
+- 分享总结：任务和执行记录；执行记录同时保存 ParrotBox 分享页的 ID、链接和生成状态（分享页、封面和朗读文件本身在 ParrotBox）。
 - 通知系统：Webhook 渠道、通知任务、任务渠道关联和发送记录。
 
 ```mermaid
 erDiagram
     stats_link ||--o{ stats_event : "preview_key"
     share_summary_task ||--o{ share_summary_run : "task_id"
-    share_summary_run ||--o{ share_summary_image : "run_id"
-    share_summary_run ||--o{ share_summary_audio : "run_id"
     notification_task ||--o{ notification_task_channel : "task_id"
     notification_channel ||--o{ notification_task_channel : "channel_id"
 ```
@@ -36,7 +34,7 @@ erDiagram
 - SQLite 没有布尔类型，代码使用 `INTEGER` 保存布尔值：`0=false`，`1=true`。
 - `provider_id` 有两种语义：
   - 统计表中的 `provider_id` 是内容 provider，例如 `bilibili`、`gaphub`、`v2ex`、`linuxdo`、`nga`。
-  - `provider_config.provider_id` 是配置命名空间，例如 `linuxdo`、`nga`、`ai_title`、`ai_provider`。
+  - `provider_config.provider_id` 是配置命名空间，例如 `linuxdo`、`nga`、`ai_title`、`ai_provider`、`parrotbox`。
 - AI Provider 是后台配置的上游 AI 服务，保存在 `ai_provider` 表；它和内容 provider 不是同一个概念。
 - Secret、Cookie、API Key、Prompt 等配置当前保存在 SQLite 中，应保护数据库文件权限和后台访问权限。
 
@@ -134,6 +132,10 @@ Style Prompt 表，管理后台通过它维护 `style -> prompt`。
 | `ai_provider` | `auto_downgrade_enabled` | AI Provider 自动降级全局开关。 |
 | `ai_provider` | `auto_downgrade_failure_threshold` | 触发自动降级的连续失败阈值，允许 `1..100`。 |
 | `ai_provider` | `share_summary_timeout_multiplier` | 分享总结复用 AI Provider 时的超时倍数。 |
+| `parrotbox` | `base_url` | ParrotBox 地址，例如 `http://192.168.31.75:8080`（不带结尾斜杠）。 |
+| `parrotbox` | `api_key` | ParrotBox 接入密钥。只写不读：后台接口只返回是否已配置，通用的 `/api/admin/provider-config` 不返回、也不能修改 `parrotbox`。 |
+| `parrotbox` | `auto_publish` | 报告成功后是否自动发布；无记录时为 `true`。 |
+| `parrotbox` | `image_style` | 可选封面风格，作为 ParrotBox 的 `image_style`，最多 500 字符。 |
 
 注意：
 
@@ -205,7 +207,7 @@ AI Provider 列表，用于 AI 标题和分享总结。代码按 `enabled=1`、`
 | `id` | `INTEGER` | PK AUTOINCREMENT | 执行记录 ID。 |
 | `task_id` | `INTEGER` | NOT NULL | 任务 ID。 |
 | `task_name` | `TEXT` | NOT NULL | 执行时任务名称快照。 |
-| `trigger_type` | `TEXT` | NOT NULL | `SCHEDULED`、`MANUAL`、`RETRY`。 |
+| `trigger_type` | `TEXT` | NOT NULL | `SCHEDULED`、`MANUAL`。 |
 | `period_type` | `TEXT` | NOT NULL | 执行时周期类型快照。 |
 | `window_start` | `INTEGER` | NOT NULL | 总结窗口开始。 |
 | `window_end` | `INTEGER` | NOT NULL | 总结窗口结束。 |
@@ -219,130 +221,28 @@ AI Provider 列表，用于 AI 标题和分享总结。代码按 `enabled=1`、`
 | `report` | `TEXT` | 可空 | 报告正文。 |
 | `error_message` | `TEXT` | 可空 | 失败或 EMPTY 原因。 |
 | `started_at` | `INTEGER` | NOT NULL | 开始时间。 |
-| `finished_at` | `INTEGER` | 可空 | 结束时间。 |
+| `finished_at` | `INTEGER` | 可空 | 结束时间；整体重新生成成功后为新正文的完成时间。 |
+| `ai_input_tokens` / `ai_output_tokens` | `INTEGER` | 可空 | AI 用量；上游没有返回时为空。 |
+| `parrotbox_page_id` | `TEXT` | 可空 | 当前 ParrotBox 分享页 ID。 |
+| `parrotbox_page_url` | `TEXT` | 可空 | 当前分享页公开链接。 |
+| `page_status` | `TEXT` | NOT NULL DEFAULT `NOT_PUBLISHED` | `NOT_PUBLISHED`、`PUBLISHING`、`READY`、`PARTIAL`、`FAILED`，定义见[架构说明](./architecture.md#parrotbox-发布流程)。 |
+| `cover_status` / `narration_status` | `TEXT` | 可空 | ParrotBox 封面/朗读状态：`SKIPPED`、`PENDING`、`GENERATING`、`READY`、`FAILED`。 |
+| `cover_url` / `narration_url` | `TEXT` | 可空 | 封面/朗读文件链接；重新生成失败时可能仍是旧文件。 |
+| `publish_error` | `TEXT` | 可空 | 最近一次发布的错误或未完成项说明。 |
+| `publish_requested_at` | `INTEGER` | 可空 | 最近一次发布操作的开始时间，同时标识这次操作。 |
+| `publish_settled_at` | `INTEGER` | 可空 | 最近一次发布操作落定（READY/PARTIAL/FAILED）的时间。 |
+| `regeneration_status` | `TEXT` | 可空 | 整体重新生成：`RUNNING`、`SUCCESS`、`FAILED`；没有提交过时为空。 |
+| `regeneration_error` | `TEXT` | 可空 | 整体重新生成失败原因。 |
+| `regeneration_request_key` | `TEXT` | 可空 | 最近一次整体重新生成的 `Idempotency-Key`。 |
 
 索引：
 
 - `idx_share_summary_run_task_window(task_id, window_start, window_end)`
 - `idx_share_summary_run_started_at(started_at)`
 - `idx_share_summary_run_status(status)`
+- `idx_share_summary_run_page_status(page_status)`
 
 同一任务同一窗口的定时记录如果已经是 `SUCCESS`、`EMPTY` 或 `RUNNING`，调度会跳过。手动执行不支持自定义窗口。
-
-## share_summary_image_config
-
-分享总结 AI 生图单例配置表，固定使用 `id=1`。
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `id` | `INTEGER` | 单例主键。 |
-| `enabled` | `INTEGER` | 是否启用生图。 |
-| `auto_generate` | `INTEGER` | 报告成功后是否自动生成图片。 |
-| `provider_type` | `TEXT` | 当前为 `OPENAI_COMPATIBLE`。 |
-| `base_url` | `TEXT` | 上游 API Base URL。 |
-| `endpoint_path` | `TEXT` | 默认 `/v1/images/generations`。 |
-| `api_key` | `TEXT` | API Key，后台读取时不明文回显。 |
-| `model` | `TEXT` | 生图模型。 |
-| `image_size` | `TEXT` | 上游请求尺寸：`auto`、`1024x1024`、`1536x1024`、`1024x1536`。 |
-| `quality` | `TEXT` | 图片质量，默认 `auto`。 |
-| `output_format` | `TEXT` | 最终输出格式：`png` 或 `jpg`。 |
-| `style_prompt` | `TEXT` | 全局风格提示词。 |
-| `request_timeout_seconds` | `INTEGER` | 请求超时，允许 `1..1800`。 |
-| `updated_at` | `INTEGER` | 更新时间。 |
-
-## share_summary_image
-
-分享总结图片生成记录表。每次生成或重新生成都会新增一条记录。
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `id` | `INTEGER` | 主键。 |
-| `run_id` | `INTEGER` | 关联分享总结执行记录。 |
-| `attempt_no` | `INTEGER` | 同一报告的第几次生图。 |
-| `status` | `TEXT` | `NOT_GENERATED`、`PENDING`、`GENERATING`、`SUCCESS`、`FAILED`、`TIMEOUT`。 |
-| `provider_type` | `TEXT` | Provider 类型快照。 |
-| `model` | `TEXT` | 模型快照。 |
-| `image_size` | `TEXT` | 上游尺寸快照。 |
-| `output_format` | `TEXT` | 输出格式快照。 |
-| `quality` | `TEXT` | 图片质量快照。 |
-| `style_prompt_snapshot` | `TEXT` | 风格提示词快照。 |
-| `prompt_snapshot` | `TEXT` | 最终 prompt 快照。 |
-| `storage_key` | `TEXT` | 内部文件路径 key。 |
-| `public_token` | `TEXT` | 公开访问 token。 |
-| `image_url` | `TEXT` | 图片 URL。 |
-| `og_image_url` | `TEXT` | 可用于 `og:image` 的公开图片 URL。 |
-| `og_page_url` | `TEXT` | 公开分享页 URL。 |
-| `og_title` | `TEXT` | OG 标题。 |
-| `og_description` | `TEXT` | OG 描述。 |
-| `raw_response_snapshot` | `TEXT` | 上游响应摘要。 |
-| `error_message` | `TEXT` | 失败原因。 |
-| `duration_ms` | `INTEGER` | 生图耗时。 |
-| `created_at` | `INTEGER` | 创建时间。 |
-| `started_at` | `INTEGER` | 开始时间。 |
-| `finished_at` | `INTEGER` | 结束时间。 |
-
-索引：
-
-- `idx_share_summary_image_run_id(run_id)`
-- `idx_share_summary_image_status(status)`
-- `idx_share_summary_image_created_at(created_at)`
-- `idx_share_summary_image_public_token(public_token)` unique
-
-## share_summary_audio_config
-
-分享总结 TTS 音频单例配置表，固定使用 `id=1`。
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `id` | `INTEGER` | 单例主键。 |
-| `enabled` | `INTEGER` | 是否启用音频生成。 |
-| `auto_generate` | `INTEGER` | 报告成功后是否自动生成音频。 |
-| `provider_type` | `TEXT` | `OPENAI_COMPATIBLE` 或 `MIMO_TTS`。 |
-| `base_url` | `TEXT` | 上游 API Base URL。 |
-| `endpoint_path` | `TEXT` | 默认 `/v1/audio/speech`。 |
-| `api_key` | `TEXT` | API Key。 |
-| `model` | `TEXT` | 音频模型。 |
-| `voice` | `TEXT` | 声音。 |
-| `speed` | `REAL` | 语速。 |
-| `pitch` | `INTEGER` | 音调。 |
-| `style` | `TEXT` | 朗读风格。 |
-| `output_format` | `TEXT` | 输出格式，当前返回 `mp3` 或 `wav`。 |
-| `request_timeout_seconds` | `INTEGER` | 请求超时。 |
-| `updated_at` | `INTEGER` | 更新时间。 |
-
-## share_summary_audio
-
-分享总结音频生成记录表。每次生成或重新生成都会新增一条记录。
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `id` | `INTEGER` | 主键。 |
-| `run_id` | `INTEGER` | 关联分享总结执行记录。 |
-| `attempt_no` | `INTEGER` | 同一报告的第几次音频生成。 |
-| `status` | `TEXT` | `NOT_GENERATED`、`PENDING`、`GENERATING`、`SUCCESS`、`FAILED`。 |
-| `provider_type` | `TEXT` | Provider 类型快照。 |
-| `model` | `TEXT` | 模型快照。 |
-| `voice` | `TEXT` | 声音快照。 |
-| `speed` | `REAL` | 语速快照。 |
-| `pitch` | `INTEGER` | 音调快照。 |
-| `style` | `TEXT` | 风格快照。 |
-| `output_format` | `TEXT` | 输出格式快照。 |
-| `text_snapshot` | `TEXT` | 生成音频使用的文本快照。 |
-| `storage_key` | `TEXT` | 内部文件路径 key。 |
-| `audio_url` | `TEXT` | 公开音频 URL。 |
-| `play_count` | `INTEGER` | 公开报告页音频播放次数，默认 `0`。 |
-| `raw_response_snapshot` | `TEXT` | 上游响应摘要。 |
-| `error_message` | `TEXT` | 失败原因。 |
-| `duration_ms` | `INTEGER` | 耗时。 |
-| `created_at` | `INTEGER` | 创建时间。 |
-| `started_at` | `INTEGER` | 开始时间。 |
-| `finished_at` | `INTEGER` | 结束时间。 |
-
-索引：
-
-- `idx_share_summary_audio_run_id(run_id)`
-- `idx_share_summary_audio_status(status)`
-- `idx_share_summary_audio_created_at(created_at)`
 
 ## notification_channel
 
@@ -377,7 +277,7 @@ Webhook 通知渠道表。
 | `name` | `TEXT` | 任务名称。 |
 | `enabled` | `INTEGER` | 是否启用。 |
 | `event_type` | `TEXT` | 事件类型。 |
-| `filters_json` | `TEXT` | 匹配条件 JSON。当前只有图片成功事件会使用分享总结过滤条件。 |
+| `filters_json` | `TEXT` | 匹配条件 JSON。分享页事件（`SHARE_SUMMARY_PAGE_READY`、`SHARE_SUMMARY_PAGE_FAILED`）使用分享总结任务、周期和触发方式过滤；其他事件保存为空条件。 |
 | `template_json` | `TEXT` | 消息正文模板，保存时按事件 Schema 校验占位符。 |
 | `created_at` | `INTEGER` | 创建时间。 |
 | `updated_at` | `INTEGER` | 更新时间。 |
@@ -407,7 +307,7 @@ Webhook 通知渠道表。
 | --- | --- | --- |
 | `id` | `INTEGER` | 主键。 |
 | `event_type` | `TEXT` | 事件类型。 |
-| `event_key` | `TEXT` | 事件业务键，例如 `SHARE_SUMMARY_IMAGE_SUCCESS:{imageId}`。 |
+| `event_key` | `TEXT` | 事件业务键，例如 `SHARE_SUMMARY_PAGE_READY:{runId}:{publishRequestedAt}`。迁移前的记录保留旧事件类型和键，例如 `SHARE_SUMMARY_IMAGE_SUCCESS:{imageId}`。 |
 | `notification_task_id` | `INTEGER` | 通知任务 ID。 |
 | `notification_task_name` | `TEXT` | 发送时任务名称快照。 |
 | `channel_id` | `INTEGER` | 渠道 ID。 |
@@ -442,8 +342,14 @@ Webhook 通知渠道表。
 
 1. 如检测到旧分享总结任务结构，会重建分享总结任务和执行记录相关表，使其使用当前周期选择模型。
 2. 执行 `db/stats-schema.sql` 中的 `CREATE TABLE IF NOT EXISTS` 和 `CREATE INDEX IF NOT EXISTS`。
-3. 补齐新增列、索引和通知/分享资产表。
+3. 补齐新增列、索引和通知表。
 4. 删除旧的 AI Provider 超时降级配置 key。
+5. 迁移到 ParrotBox：
+   - 如果还有 `share_summary_revision`：把已发布的整体重新生成版本（`share_summary_publication.published_run_id` 不等于原记录且状态为 `SUCCESS`）的正文、计数、AI 信息和完成时间复制回原记录，再删除所有版本记录对应的 `share_summary_run` 行，使每份报告只出现一次、显示它最后展示的正文。
+   - `DROP TABLE IF EXISTS` 删除 `share_summary_image`、`share_summary_image_config`、`share_summary_audio`、`share_summary_audio_config`、`share_summary_publication`、`share_summary_revision`、`share_summary_regeneration_request`、`share_summary_audio_token`。历史分享图、音频和公开页面不再提供；磁盘上 `{CACHE_DIR}/share-summary/` 的文件不会自动删除。
+   - 把 `notification_task` 中的 `SHARE_SUMMARY_IMAGE_SUCCESS` 改为 `SHARE_SUMMARY_PAGE_READY`，`SHARE_SUMMARY_IMAGE_FAILED`、`SHARE_SUMMARY_AUDIO_FAILED` 改为 `SHARE_SUMMARY_PAGE_FAILED`，并替换模板中能对应上的占位符：`image.ogShareUrl`/`image.ogPageUrl` → `page.url`，`image.ogTitle` → `page.title`，`image.ogImageUrl`/`image.imageUrl` → `page.coverUrl`，`image.status` → `page.coverStatus`，`audio.audioUrl` → `page.narrationUrl`，`audio.status` → `page.narrationStatus`，`image.errorMessage`/`audio.errorMessage` → `error.message`，`image.runId`/`audio.runId` → `run.id`。其他旧占位符保留原样，任务需要编辑模板后才能继续发送。`notification_delivery` 中的旧事件记录不变。
+
+   这些步骤都可以重复执行：新库或已迁移的库上不会有任何改动。
 
 新增字段或表时，应同步更新：
 
@@ -457,5 +363,5 @@ Webhook 通知渠道表。
 - 不要混用内容 provider ID 和 AI Provider ID。
 - 新增统计事件类型或错误码时，要同步检查 Dashboard 聚合 SQL、后台预览事件页面和本文档。
 - 新增通知事件时，要同步更新 `NotificationEventType`、事件 Schema、通知值组装、前端占位符面板和本文档。
-- 新增分享资产字段时，要同步更新公开接口、后台详情、清理逻辑和表结构文档。
+- 新增分享页字段时，要同步更新 `ShareSummaryMapper`、发布服务、后台详情和表结构文档。
 - 新增后台运行配置时，优先复用 `provider_config`；需要列表、排序或复杂字段时再使用独立表。

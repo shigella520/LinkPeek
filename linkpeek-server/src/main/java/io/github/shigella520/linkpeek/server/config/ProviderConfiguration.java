@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Primary;
 
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -32,26 +33,35 @@ public class ProviderConfiguration {
                 .build();
     }
 
-    @Bean(name = "shareSummaryImageHttpClient")
-    public HttpClient shareSummaryImageHttpClient(LinkPeekProperties properties) {
+    /**
+     * Client for the admin-configured ParrotBox instance (usually on the same LAN, so private
+     * addresses are allowed). Redirects are not followed so the bearer key is never forwarded.
+     */
+    @Bean(name = "parrotBoxHttpClient")
+    public HttpClient parrotBoxHttpClient() {
         return HttpClient.newBuilder()
-                .connectTimeout(properties.getDownloadTimeout())
+                .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
     }
 
-    @Bean(name = "shareSummaryImageExecutor", destroyMethod = "shutdown")
-    public ExecutorService shareSummaryImageExecutor() {
+    /**
+     * Runs share summary publishing jobs: creating ParrotBox pages, long-polling them until the
+     * cover and narration settle, and the text step of "整体重新生成". Bounded so a burst of
+     * reports cannot hold an unbounded number of long-poll threads.
+     */
+    @Bean(name = "shareSummaryPublishExecutor", destroyMethod = "shutdownNow")
+    public ExecutorService shareSummaryPublishExecutor() {
         AtomicInteger threadIndex = new AtomicInteger();
         return new ThreadPoolExecutor(
-                1,
-                1,
+                2,
+                2,
                 0L,
                 TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<>(32),
+                new LinkedBlockingQueue<>(64),
                 runnable -> {
-                    Thread thread = new Thread(runnable, "share-summary-image-" + threadIndex.incrementAndGet());
+                    Thread thread = new Thread(runnable, "share-summary-publish-" + threadIndex.incrementAndGet());
                     thread.setDaemon(true);
                     return thread;
                 },
@@ -59,26 +69,22 @@ public class ProviderConfiguration {
         );
     }
 
-    @Bean(name = "shareSummaryAudioHttpClient")
-    public HttpClient shareSummaryAudioHttpClient(LinkPeekProperties properties) {
-        return HttpClient.newBuilder()
-                .connectTimeout(properties.getDownloadTimeout())
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .version(HttpClient.Version.HTTP_1_1)
-                .build();
-    }
-
-    @Bean(name = "shareSummaryAudioExecutor", destroyMethod = "shutdown")
-    public ExecutorService shareSummaryAudioExecutor() {
+    /**
+     * Runs the upstream fetches of MCP {@code read_link_content} calls so the request thread can give up
+     * after {@code linkpeek.mcp.read-timeout}. A fetch that outlives the caller still finishes and fills
+     * the cache. Small and bounded: the cold-fetch rate limit keeps the queue short anyway.
+     */
+    @Bean(name = "linkContentExecutor", destroyMethod = "shutdownNow")
+    public ExecutorService linkContentExecutor() {
         AtomicInteger threadIndex = new AtomicInteger();
         return new ThreadPoolExecutor(
-                1,
-                1,
+                2,
+                2,
                 0L,
                 TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<>(32),
+                new LinkedBlockingQueue<>(16),
                 runnable -> {
-                    Thread thread = new Thread(runnable, "share-summary-audio-" + threadIndex.incrementAndGet());
+                    Thread thread = new Thread(runnable, "link-content-" + threadIndex.incrementAndGet());
                     thread.setDaemon(true);
                     return thread;
                 },

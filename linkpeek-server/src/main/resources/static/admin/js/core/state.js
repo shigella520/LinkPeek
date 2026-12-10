@@ -11,9 +11,6 @@ export const NOTIFICATION_FILTER_TRIGGER_TYPES = [
     {value: "SCHEDULED", label: "定时"},
     {value: "MANUAL", label: "手动"}
 ];
-export const MIMO_TTS_PRESET_MODEL = "mimo-v2.5-tts";
-export const MIMO_TTS_DEFAULT_VOICE = "苏打";
-export const MIMO_TTS_DEFAULT_STYLE = "四川话";
 
 export const state = {
     requests: {},
@@ -37,8 +34,7 @@ export const state = {
         total: 0,
         totalPages: 0
     },
-    shareSummaryImageConfig: {},
-    shareSummaryAudioConfig: {},
+    parrotBoxConfig: {},
     notificationEvents: [],
     notificationChannels: [],
     notificationTasks: [],

@@ -2,7 +2,7 @@
 
 本文说明当前代码中的分享总结实现。文件名保留为 `share-summary-requirements.md`，用于兼容既有链接。
 
-分享总结模块按任务配置读取 SQLite 中的分享记录标题，调用后台 AI Provider 生成报告，并在成功后触发 AI 分享图和 TTS 音频的自动生成检查。
+分享总结模块按任务配置读取 SQLite 中的分享记录标题，调用后台 AI Provider 生成报告，并在成功后把报告发布到 ParrotBox。分享页、封面和朗读由 ParrotBox 生成和托管，LinkPeek 记录分享页 ID、链接和生成状态。
 
 ## 目标与边界
 
@@ -15,8 +15,9 @@
 - 按数据库中的 `PREVIEW_CREATED` 记录生成总结，不依赖 Meta 缓存。
 - 按 `max_links` 限制 AI 输入，按 `min_links` 控制最小触发数量。
 - 记录执行窗口、状态、链接数量、AI Provider、AI 耗时、报告和错误信息。
-- 成功报告自动触发 AI 分享图和 TTS 音频生成检查。
-- 整条分享总结重新生成、失败部分重试和版本历史，详见 [整体重新生成方案](share-summary-regeneration-plan.md)。
+- 成功报告自动发布到 ParrotBox（可关闭），也可以手动发布。
+- 重新生成分享页的封面或朗读（链接不变）。
+- 整体重新生成：重写报告文字并发布为新的分享页。
 
 当前实现不支持：
 
@@ -24,6 +25,8 @@
 - Cron 表达式。
 - 不同任务之间的去重。
 - 报告执行中的人工暂停或取消。
+- 修改已发布分享页的标题或正文（ParrotBox 不支持），因此整体重新生成会换新链接。
+- 版本历史：报告只保留当前正文和当前分享页。
 
 ## 核心概念
 
@@ -148,12 +151,11 @@ Prompt 由三部分组成：
 
 调度扫描逻辑：
 
-1. 标记超时未完成的总结、图片和音频任务为失败。
+1. 把超过 30 分钟仍为 `RUNNING` 的总结标记为失败。
 2. 查询启用且未删除的分享总结任务。
-3. 计算当前时间之前已经到期的窗口。
-4. 从最近完成的定时窗口之后开始补跑。
-5. 最多补跑最近 `7` 个窗口，避免长时间停机后一次触发大量 AI 请求。
-6. 同一任务同一窗口已有 `SUCCESS`、`EMPTY` 或 `RUNNING` 定时记录时跳过。
+3. 计算当前时间之前最近一个已经到期的窗口。
+4. 只执行这一期：最近完成的定时窗口之后如果漏了多期（停机，或任务停用一段时间后重新启用），更早的窗口直接跳过，记 `share_summary_missed_windows_skipped` 日志，不补跑。每一期都会发布分享页并推送通知，补跑会把大量过期总结推送到聊天渠道。
+5. 同一任务同一窗口已有 `SUCCESS`、`EMPTY` 或 `RUNNING` 定时记录时跳过。
 
 幂等依据是：
 
@@ -179,15 +181,28 @@ POST /api/admin/share-summary/tasks/{taskId}/run
 - 不推进定时任务的最近完成窗口。
 - 请求体必须为空；传入手动窗口覆盖会返回 400。
 
-## 分享资产触发
+## 发布到 ParrotBox
 
-当分享总结执行记录最终保存为 `SUCCESS` 后：
+当分享总结执行记录最终保存为 `SUCCESS`，且 ParrotBox 已配置（地址和 API Key）并开启自动发布时，LinkPeek 在后台创建 ParrotBox 分享页，然后长轮询直到封面和朗读生成完成或超过 20 分钟。发布失败不会改变报告本身的状态。
 
-- 如果 AI 生图服务存在且配置启用，会调用图片自动生成检查。
-- 如果 TTS 音频服务存在且配置启用，会调用音频自动生成检查。
-- 图片或音频失败不会回滚分享总结报告状态。
+- 配置：后台“分享总结 → 定时任务与配置 → ParrotBox 配置”，保存在 `provider_config`（`parrotbox`）。API Key 只写不读。“测试连接”用 `GET /api/v1/pages?limit=1` 检查地址和 Key，返回是否成功、耗时和简短错误。
+- 分享页内容：标题为默认分享标题（例如 `LinkPeek - 2026年第22周周报`），副标题为统计窗口和链接数，正文为报告 Markdown，来源名为 `LinkPeek`，可选封面风格。
+- 状态：`NOT_PUBLISHED`、`PUBLISHING`、`READY`、`PARTIAL`、`FAILED`，规则、重试、启动恢复和日志事件见 [架构说明](./architecture.md#parrotbox-发布流程)。
+- 通知：每次发布操作落定时触发一次 `SHARE_SUMMARY_PAGE_READY`（封面已就绪）或 `SHARE_SUMMARY_PAGE_FAILED`，见 [Webhook 通知](./webhook-notification-requirements.md)。
 
-分享资产状态摘要会回填到后台执行记录响应中，包括图片状态、图片 URL、OG URL、分享页 URL、音频状态、音频 URL 和错误信息。
+后台报告列表的阶段显示“文字”和“分享页”（含封面、朗读状态）；操作为“查看”“分享”（复制分享链接、打开分享页）和“更多”（发布到 ParrotBox、重新生成封面、重新生成朗读、整体重新生成、删除报告），按当前状态启用。报告详情显示渲染后的报告和原始 Markdown、分享页链接、封面预览、朗读播放器、状态、错误和时间，以及“文字”“分享页”“整体”的阶段耗时。发布进行中时列表和详情每 3 秒自动刷新。
+
+同一条报告同时只允许一个发布类操作；进行中时其他操作返回 409。
+
+### 重新生成封面或朗读
+
+调用 ParrotBox `POST /api/v1/pages/{id}/regenerate`，分享链接不变，新文件生成前 ParrotBox 继续展示旧文件；随后重新轮询并按同样规则落定状态和通知。页面已在 ParrotBox 撤销时请求会被拒绝，后台显示 ParrotBox 返回的原因。
+
+### 整体重新生成
+
+沿用原记录的统计窗口，在该窗口重新查询数据，按任务当前提示词和 AI Provider 重写报告。重写成功后替换报告正文，并在 ParrotBox 创建一个新的分享页、把报告指向它。ParrotBox 不能修改已发布页面的内容，所以分享链接会变化；原分享页保留在 ParrotBox，不会被删除，需要时在 ParrotBox 后台撤销或删除。重写失败（AI 失败或窗口内没有足够链接）时，报告正文和分享页都保持不变，后台显示失败原因。任务已删除时不能整体重新生成。
+
+接口异步返回 `202`，支持 `Idempotency-Key`：同一个 Key 重复提交只返回当前状态，不会再次生成；后台按钮提交期间不可重复点击。状态保存在 `regeneration_status`：`RUNNING`、`SUCCESS`、`FAILED`。服务重启时仍为 `RUNNING` 的会记为失败。定时窗口的判断不受整体重新生成影响。
 
 ## 后台 API
 
@@ -209,12 +224,21 @@ POST   /api/admin/share-summary/tasks/{taskId}/run
 GET    /api/admin/share-summary/runs
 GET    /api/admin/share-summary/runs/{runId}
 DELETE /api/admin/share-summary/runs/{runId}
-POST   /api/admin/share-summary/runs/{runId}/regenerate
-GET    /api/admin/share-summary/runs/{runId}/versions
-POST   /api/admin/share-summary/runs/{runId}/versions/{versionId}/retry
+POST   /api/admin/share-summary/runs/{runId}/publish
+POST   /api/admin/share-summary/runs/{runId}/cover/regenerate
+POST   /api/admin/share-summary/runs/{runId}/narration/regenerate
+POST   /api/admin/share-summary/runs/{runId}/regenerate      (Idempotency-Key)
 ```
 
-图片和音频接口见对应现状说明及后台控制器。
+ParrotBox 配置：
+
+```text
+GET    /api/admin/share-summary/parrotbox-config
+PUT    /api/admin/share-summary/parrotbox-config
+POST   /api/admin/share-summary/parrotbox-config/test
+```
+
+这些接口出错时返回 JSON `{"status": ..., "message": "..."}`：参数或状态不满足返回 400，操作冲突返回 409，ParrotBox 拒绝同步请求或无法连接返回 502。
 
 ## 异常和边界
 
@@ -227,25 +251,14 @@ POST   /api/admin/share-summary/runs/{runId}/versions/{versionId}/retry
 - Prompt 变更后，历史记录使用 `prompt_snapshot` 保持可追溯。
 - 任务停用后不再定时执行，历史记录保留。
 - 删除任务后不再定时执行，历史记录保留。
-- 删除执行记录时会同步删除关联图片记录、音频记录和对应文件。
-- 服务停机期间错过执行时间：启动后按窗口顺序有限补跑。
+- 删除执行记录时会尽力删除它当前的 ParrotBox 分享页；删除失败只记日志，本地记录照常删除。整体重新生成替换下来的旧分享页不会被删除。
+- 服务停机或任务停用期间错过执行时间：恢复后只生成最近一期，更早的窗口不再生成。
 
-## 公开报告音频播放
+## 从旧版本升级
 
-- 生成的语音音频支持拖动进度条，也可聚焦滑块后用方向键调整位置，并显示当前时间和总时长。
-- 浏览器通过 localStorage 按音频 URL 保存播放位置；播放中每秒最多保存一次，暂停、跳转、页面进入后台或离开时立即保存。
-- 刷新或重新打开页面后，在音频元数据加载完成时恢复位置，点击播放后继续收听，不自动播放。
-- 播放完成后清除该音频的进度，下次从头开始。无效或超出时长的记录会忽略；浏览器存储不可用时仍可正常播放和拖动。
-- 进度仅保存在当前浏览器，不跨设备同步；系统朗读回退模式保持原有行为。
+迁移到 ParrotBox 之前，LinkPeek 自己生成分享图和音频、提供 `/share-summary/...` 公开报告页，并为整体重新生成保存版本。升级后：
 
-播放器脚本位于 `static/share-summary/report.js`，行为测试直接导入该模块：`node --test linkpeek-server/src/test/js/share-summary-audio.test.mjs`。
-
-## 整体重新生成
-
-后台历史记录及详情提供「重新生成分享总结」。沿用原记录的执行窗口，在该窗口重新查询数据，并使用提交时的当前任务与模型配置生成新版本。文字先生成，图片与音频随后并行生成；三项全部成功后，原分享链接统一展示新版本。生成中、部分失败或无内容时，旧版本继续可用。
-
-整体重新生成要求三类服务可用，不受图片/音频 `auto_generate` 开关影响。任务已删除时不能发起新版本。失败后可「重试未完成部分」，沿用本次输入快照，复用已成功的文字和素材。后台可查看初始版本及后续版本。
-
-这两个 POST 接口异步返回 `202` 和版本状态，支持 `Idempotency-Key`。同一总结只允许一个活跃整体操作，期间限制单项生成和删除。状态包括 `QUEUED`、`TEXT`、`ASSETS`、`SUCCESS`、`PARTIAL_FAILED`、`FAILED`、`EMPTY`。普通执行记录接口展示当前公开版本的内容，保留原记录 ID 和触发方式；定时窗口的判断不受整体重新生成影响。
-
-新音频链接绑定独立音频 token，生成新音频不会改变旧文件链接。历史图片 token 形式的音频链接仍可使用。服务端分享页切换后，第三方平台已缓存的卡片可能延迟刷新。
+- 这些功能、接口和相关表都已删除；历史分享图、音频和公开页面不再提供（`{CACHE_DIR}/share-summary/` 下的旧文件可以手动删除）。
+- 每份报告只保留一条记录：发布过整体重新生成版本的报告保留最后展示的正文，其余版本记录删除。
+- 所有历史报告的分享页状态为“未发布”，需要时可手动“发布到 ParrotBox”。
+- 旧的分享图、音频通知任务迁移到分享页事件，详见 [Webhook 通知](./webhook-notification-requirements.md#从旧事件迁移)。

@@ -976,23 +976,6 @@ textarea:focus {
     gap: 12px;
 }
 
-#share-summary-audio-config-test-button {
-    min-width: 96px;
-}
-
-.audio-test-player {
-    display: flex;
-    justify-content: flex-end;
-}
-
-.audio-test-player[hidden] {
-    display: none;
-}
-
-.audio-test-player audio {
-    width: min(420px, 100%);
-}
-
 .checkbox-row {
     display: flex;
     align-items: flex-start;
@@ -1274,7 +1257,6 @@ table {
 .share-summary-task-table,
 .ai-provider-table,
 .share-summary-run-table,
-.share-summary-image-attempt-table,
 .notification-channel-table,
 .notification-task-table,
 .notification-delivery-table {
@@ -1590,21 +1572,6 @@ td .share-summary-task-actions {
     white-space: nowrap;
 }
 
-.share-summary-image-cell {
-    display: grid;
-    grid-template-columns: 72px minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    align-items: center;
-    gap: 8px 10px;
-    min-width: 0;
-    max-width: 100%;
-}
-
-.share-summary-image-thumb-slot {
-    min-width: 0;
-}
-
-.share-summary-image-button,
 .share-summary-preview-button {
     display: block;
     width: fit-content;
@@ -1620,51 +1587,12 @@ td .share-summary-task-actions {
     line-height: 0;
 }
 
-.share-summary-image-button:hover:not(:disabled),
 .share-summary-preview-button:hover:not(:disabled),
-.share-summary-image-button:focus-visible,
 .share-summary-preview-button:focus-visible {
     transform: none;
     outline: 2px solid rgba(10, 132, 255, 0.42);
     outline-offset: 3px;
     box-shadow: none;
-}
-
-.share-summary-image-meta {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    min-width: 0;
-    overflow: hidden;
-}
-
-.share-summary-image-title {
-    grid-column: 1 / -1;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--text);
-    font-size: 12px;
-    font-weight: 650;
-    line-height: 1.35;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.share-summary-thumb {
-    width: 72px;
-    aspect-ratio: 1200 / 630;
-    object-fit: cover;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: #f4f6f9;
-    flex: 0 0 auto;
-}
-
-.share-summary-thumb-placeholder {
-    display: grid;
-    place-items: center;
-    color: var(--muted);
-    font-size: 12px;
 }
 
 .summary-window-cell,
@@ -1726,7 +1654,7 @@ td .share-summary-task-actions {
     background: #f8fafc;
 }
 
-.share-summary-image-detail {
+.share-summary-page-detail {
     display: grid;
     gap: 16px;
     margin-bottom: 16px;
@@ -2266,12 +2194,12 @@ td .share-summary-task-actions {
     font-weight: 650;
 }
 
-.image-config-switch {
+.config-switch {
     min-height: 44px;
     align-self: end;
 }
 
-.share-summary-audio-preview {
+.share-summary-page-audio {
     width: 100%;
 }
 
@@ -2919,7 +2847,6 @@ fieldset,
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow-soft);
 }
 
-.share-summary-thumb,
 .share-summary-preview,
 .share-summary-preview-placeholder {
     border-color: rgba(20, 20, 20, 0.08);
@@ -2927,7 +2854,6 @@ fieldset,
     background: rgba(255, 255, 255, 0.68);
 }
 
-.share-summary-image-button,
 .share-summary-preview-button {
     border-radius: 16px;
 }
@@ -3567,22 +3493,6 @@ fieldset,
         font-size: 12px;
     }
 
-    .share-summary-image-cell {
-        grid-template-columns: 54px minmax(0, 1fr);
-        gap: 6px 8px;
-    }
-
-    .share-summary-thumb,
-    .share-summary-thumb-placeholder {
-        width: 54px;
-        height: 34px;
-        border-radius: 10px;
-    }
-
-    .share-summary-image-button {
-        border-radius: 10px;
-    }
-
     .pagination-bar {
         margin-top: 10px;
     }
@@ -3891,7 +3801,6 @@ body.admin-nav-hover-open .admin-drawer-backdrop {
     outline: none;
 }
 
-.share-summary-image-button,
 .share-summary-preview-button {
     min-width: 0;
     height: auto;
@@ -3904,19 +3813,12 @@ body.admin-nav-hover-open .admin-drawer-backdrop {
     line-height: 0;
 }
 
-.share-summary-image-button {
-    width: fit-content;
-}
-
 .share-summary-preview-button {
     width: min(100%, 720px);
 }
 
-.share-summary-image-button:hover:not(:disabled),
 .share-summary-preview-button:hover:not(:disabled),
-.share-summary-image-button:focus,
 .share-summary-preview-button:focus,
-.share-summary-image-button:focus-visible,
 .share-summary-preview-button:focus-visible {
     background: transparent;
     box-shadow: none;
@@ -3967,3 +3869,8 @@ body.admin-nav-hover-open .admin-drawer-backdrop {
     #share-summary .share-summary-run-actions button { min-height: 44px; }
     .summary-tabs button { min-height: 44px; }
 }
+.parrotbox-config-help { margin: 0 0 14px; line-height: 1.6; }
+#share-summary-parrotbox-api-key-state { margin-left: 6px; vertical-align: middle; }
+.share-summary-page-detail .share-summary-page-audio { width: min(100%, 720px); }
+.summary-detail .table-wrap { overflow-x: auto; }
+.summary-stage-table { min-width: 0; }

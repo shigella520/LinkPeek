@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>LinkPeek Admin</title>
     <link rel="icon" href="/favicon.ico">
-    <link rel="stylesheet" href="/admin/styles.css?v=20261125-report-workspace">
+    <link rel="stylesheet" href="/admin/styles.css?v=20261130-parrotbox">
 </head>
 <body>
 <header class="topbar">
@@ -275,8 +275,7 @@
                 </div>
                 <div id="summary-tasks-panel" role="tabpanel" aria-labelledby="summary-tasks-tab" hidden>
                 <div class="panel-action-row">
-                    <button type="button" class="secondary" id="share-summary-image-config-button">AI 生图配置</button>
-                    <button type="button" class="secondary" id="share-summary-audio-config-button">TTS 配置</button>
+                    <button type="button" class="secondary" id="share-summary-parrotbox-config-button">ParrotBox 配置</button>
                     <button type="button" id="share-summary-new-button">新建任务</button>
                 </div>
                 <p id="share-summary-feedback" class="feedback" role="status" aria-live="polite"></p>
@@ -824,154 +823,38 @@
     </section>
 </div>
 
-<div class="modal-shell" id="share-summary-image-config-modal" hidden>
-    <div class="modal-backdrop" data-close-modal="share-summary-image-config"></div>
-    <section class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="share-summary-image-config-modal-title">
+<div class="modal-shell" id="share-summary-parrotbox-config-modal" hidden>
+    <div class="modal-backdrop" data-close-modal="share-summary-parrotbox-config"></div>
+    <section class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="share-summary-parrotbox-config-modal-title">
         <div class="modal-head">
-            <h3 id="share-summary-image-config-modal-title">AI 生图配置</h3>
-            <button type="button" class="secondary" id="share-summary-image-config-cancel-button">取消</button>
+            <h3 id="share-summary-parrotbox-config-modal-title">ParrotBox 配置</h3>
+            <button type="button" class="secondary" id="share-summary-parrotbox-config-cancel-button">取消</button>
         </div>
-        <form id="share-summary-image-config-form" class="grid-form">
-            <label class="switch-row image-config-switch">
-                <input id="share-summary-image-enabled" type="checkbox">
+        <p class="muted parrotbox-config-help">分享页、封面图和朗读音频由 ParrotBox 生成和托管。报告文字生成成功后，LinkPeek 把报告发布到 ParrotBox，并记录分享链接和生成状态。</p>
+        <form id="share-summary-parrotbox-config-form" class="grid-form">
+            <label class="switch-row config-switch wide">
+                <input id="share-summary-parrotbox-auto-publish" type="checkbox" checked>
                 <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="switch-text">启用 AI 生图</span>
-            </label>
-            <label class="switch-row image-config-switch">
-                <input id="share-summary-image-auto-generate" type="checkbox">
-                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="switch-text">分享总结成功后自动生成</span>
+                <span class="switch-text">报告生成成功后自动发布</span>
             </label>
             <label>
-                <span>Provider</span>
-                <select id="share-summary-image-provider-type">
-                    <option value="OPENAI_COMPATIBLE">OpenAI Compatible</option>
-                </select>
+                <span>ParrotBox 地址</span>
+                <input id="share-summary-parrotbox-base-url" type="url" autocomplete="off" placeholder="http://192.168.31.75:8080">
             </label>
             <label>
-                <span>Base URL</span>
-                <input id="share-summary-image-base-url" type="url" placeholder="https://api.openai.com">
-            </label>
-            <label>
-                <span>Endpoint Path</span>
-                <input id="share-summary-image-endpoint-path" type="text" value="/v1/images/generations">
-            </label>
-            <label>
-                <span>API Key</span>
-                <input id="share-summary-image-api-key" type="password" autocomplete="off" placeholder="留空表示不修改">
-            </label>
-            <label>
-                <span>Model</span>
-                <input id="share-summary-image-model" type="text" autocomplete="off" placeholder="gpt-image-2">
-            </label>
-            <label>
-                <span>Size</span>
-                <input id="share-summary-image-size" type="text" value="auto" placeholder="auto / 1536x1024 / 1024x1024">
-            </label>
-            <label>
-                <span>Quality</span>
-                <input id="share-summary-image-quality" type="text" value="auto">
-            </label>
-            <label>
-                <span>Timeout</span>
-                <input id="share-summary-image-timeout" type="number" min="1" max="1800" value="300">
+                <span>API Key <span id="share-summary-parrotbox-api-key-state" class="status-pill">未配置</span></span>
+                <input id="share-summary-parrotbox-api-key" type="password" autocomplete="off" placeholder="在 ParrotBox 后台创建的接入密钥">
             </label>
             <label class="full">
-                <span>风格提示词</span>
-                <textarea id="share-summary-image-style-prompt" rows="5"></textarea>
+                <span>封面风格（可选）</span>
+                <textarea id="share-summary-parrotbox-image-style" rows="3" maxlength="500" placeholder="留空使用 ParrotBox 默认风格"></textarea>
             </label>
             <div class="modal-actions wide">
+                <button type="button" class="secondary test-button" id="share-summary-parrotbox-config-test-button">测试连接</button>
                 <button type="submit">保存配置</button>
             </div>
         </form>
-        <p id="share-summary-image-config-modal-feedback" class="feedback" role="status" aria-live="polite"></p>
-    </section>
-</div>
-
-<div class="modal-shell" id="share-summary-audio-config-modal" hidden>
-    <div class="modal-backdrop" data-close-modal="share-summary-audio-config"></div>
-    <section class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="share-summary-audio-config-modal-title">
-        <div class="modal-head">
-            <h3 id="share-summary-audio-config-modal-title">TTS 配置</h3>
-            <button type="button" class="secondary" id="share-summary-audio-config-cancel-button">取消</button>
-        </div>
-        <form id="share-summary-audio-config-form" class="grid-form">
-            <label class="switch-row image-config-switch">
-                <input id="share-summary-audio-enabled" type="checkbox">
-                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="switch-text">启用 TTS</span>
-            </label>
-            <label class="switch-row image-config-switch">
-                <input id="share-summary-audio-auto-generate" type="checkbox">
-                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-                <span class="switch-text">分享总结成功后自动生成</span>
-            </label>
-            <label>
-                <span>Provider</span>
-                <select id="share-summary-audio-provider-type">
-                    <option value="OPENAI_COMPATIBLE">OpenAI Compatible</option>
-                    <option value="MIMO_TTS">Xiaomi MiMo TTS</option>
-                </select>
-            </label>
-            <label>
-                <span>Base URL</span>
-                <input id="share-summary-audio-base-url" type="url" placeholder="https://tts.wangwangit.com">
-            </label>
-            <label>
-                <span>Endpoint Path</span>
-                <input id="share-summary-audio-endpoint-path" type="text" value="/v1/audio/speech">
-            </label>
-            <label>
-                <span>API Key</span>
-                <input id="share-summary-audio-api-key" type="password" autocomplete="off" placeholder="留空表示不修改">
-            </label>
-            <label>
-                <span>Model</span>
-                <input id="share-summary-audio-model" type="text" autocomplete="off" placeholder="可选，例如 tts-1">
-            </label>
-            <label id="share-summary-audio-voice-text-row">
-                <span>Voice</span>
-                <input id="share-summary-audio-voice" type="text" value="zh-CN-YunhaoNeural">
-            </label>
-            <label id="share-summary-audio-voice-select-row" hidden>
-                <span>Voice</span>
-                <select id="share-summary-audio-voice-select">
-                    <option value="苏打">苏打 / 中文男声</option>
-                    <option value="冰糖">冰糖 / 中文女声</option>
-                    <option value="茉莉">茉莉 / 中文女声</option>
-                    <option value="白桦">白桦 / 中文男声</option>
-                    <option value="mimo_default">MiMo 默认</option>
-                    <option value="Mia">Mia / English Female</option>
-                    <option value="Chloe">Chloe / English Female</option>
-                    <option value="Milo">Milo / English Male</option>
-                    <option value="Dean">Dean / English Male</option>
-                </select>
-            </label>
-            <label id="share-summary-audio-speed-row">
-                <span>Speed</span>
-                <input id="share-summary-audio-speed" type="number" min="0.25" max="4" step="any" value="1.2">
-            </label>
-            <label id="share-summary-audio-pitch-row">
-                <span>Pitch</span>
-                <input id="share-summary-audio-pitch" type="number" step="1" value="0">
-            </label>
-            <label id="share-summary-audio-style-row">
-                <span id="share-summary-audio-style-label">Style</span>
-                <input id="share-summary-audio-style" type="text" value="newscast">
-            </label>
-            <label>
-                <span>Timeout</span>
-                <input id="share-summary-audio-timeout" type="number" min="1" max="1800" value="120">
-            </label>
-            <div class="modal-actions wide">
-                <button type="button" class="secondary test-button" id="share-summary-audio-config-test-button">测试 TTS</button>
-                <button type="submit">保存配置</button>
-            </div>
-            <div id="share-summary-audio-test-player" class="audio-test-player wide" hidden>
-                <audio id="share-summary-audio-test-audio" controls preload="none" aria-label="TTS 测试音频"></audio>
-            </div>
-        </form>
-        <p id="share-summary-audio-config-modal-feedback" class="feedback" role="status" aria-live="polite"></p>
+        <p id="share-summary-parrotbox-config-modal-feedback" class="feedback" role="status" aria-live="polite"></p>
     </section>
 </div>
 
@@ -1130,8 +1013,8 @@
 
 <div class="share-summary-image-viewer" id="share-summary-image-viewer" role="dialog" aria-modal="true" aria-labelledby="share-summary-image-viewer-title" hidden>
     <div class="share-summary-image-viewer-chrome">
-        <p id="share-summary-image-viewer-title">分享图</p>
-        <button type="button" class="share-summary-image-viewer-close" id="share-summary-image-viewer-close" aria-label="关闭图片预览"></button>
+        <p id="share-summary-image-viewer-title">封面</p>
+        <button type="button" class="share-summary-image-viewer-close" id="share-summary-image-viewer-close" aria-label="关闭封面预览"></button>
     </div>
     <div class="share-summary-image-viewer-stage">
         <img id="share-summary-image-viewer-img" class="share-summary-image-viewer-img" alt="">

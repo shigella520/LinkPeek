@@ -3,8 +3,8 @@ package io.github.shigella520.linkpeek.server.admin.service;
 import org.springframework.util.StringUtils;
 
 /**
- * Describes failures of share summary asset generation (images and audio) for persisted error
- * messages and failure notifications.
+ * Describes failures of share summary publishing (ParrotBox share page, report rewrite) for persisted
+ * error messages and failure notifications.
  */
 final class ShareSummaryAssetErrors {
     static final int MAX_ERROR_MESSAGE_LENGTH = 500;
